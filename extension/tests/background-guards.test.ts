@@ -169,13 +169,13 @@ describe('the background wires Auto-pilot', () => {
 
   it("a change of autopilot:<ch> arms that channel's alarm", async () => {
     await browser.storage.local.set({ ['autopilot:' + CH]: { on: true, next: Date.now() + 3600e3 } });
-    await vi.waitFor(async () => expect(await alarms()).toEqual(['ap:' + CH, 'update-check']));
+    await vi.waitFor(async () => expect(await alarms()).toEqual(['ap:' + CH, 'rebuild-check', 'update-check']));
   });
 
   it('at start the alarms are brought in line with what is stored', async () => {
     await browser.alarms.create('ap:UCgone', { when: Date.now() + 3600e3 }); // a channel with no key (any more)
     start();
-    await vi.waitFor(async () => expect(await alarms()).toEqual(['update-check'])); // the update check's own alarm stays
+    await vi.waitFor(async () => expect(await alarms()).toEqual(['rebuild-check', 'update-check'])); // the update and rebuild checks' own alarms stay
   });
 
   it('a click on the "Auto-pilot is due" notice opens Studio on that channel', async () => {
@@ -196,12 +196,13 @@ describe('the background wires Auto-pilot', () => {
 
 describe('the update check', () => {
   it('asks GitHub once when the background starts, and not again for a second start the same day', async () => {
-    await vi.waitFor(() => expect(github).toHaveBeenCalledTimes(1));
-    expect(github.mock.calls[0]![0]).toBe(LATEST);
+    // lib/self-reload.ts also fetches (its own build-id.txt); count only the GitHub asks.
+    const asks = () => github.mock.calls.filter((c) => c[0] === LATEST).length;
+    await vi.waitFor(() => expect(asks()).toBe(1));
     handlers.clear();
     start(); // the service worker was stopped and started again
     await new Promise((r) => setTimeout(r, 20));
-    expect(github).toHaveBeenCalledTimes(1);
+    expect(asks()).toBe(1);
   });
 
   it('waits for the stored data to be ready (the migrations) before it asks', async () => {
