@@ -95,7 +95,7 @@ export type ProtocolMap = {
   'claims:stop'(): void;
   // side panel → content: Reschedule; the tab reads afresh and starts the run
   'reschedule:list'(): RescheduleList;
-  'reschedule:apply'(d: { items: { videoId: string; at: number }[]; start: number }): RescheduleResult;
+  'reschedule:apply'(d: { items: { videoId: string; at: number; to: number }[] }): RescheduleResult;
   // content → side panel (broadcast; nobody listens while the panel is closed)
   'queue:state'(s: QueueState): void;
   'queue:toast'(msg: string): void;

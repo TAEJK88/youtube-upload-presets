@@ -29,7 +29,7 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name }) a
 // The channel's stored copyright data, with the Reschedule run the bound tab writes.
 const data = (run: unknown = null) => toClaimsData('UC1', run ? { 'rescheduleRun:UC1': run } : {});
 const view = (props: { busy?: boolean; run?: unknown; open?: boolean } = {}) => <RescheduleView channelName="Mine" data={data(props.run)} busy={!!props.busy} open={props.open ?? true} />;
-const WHEN = 'New time for the earliest picked video';
+const WHEN = 'First video releases';
 // The time box: a day from its calendar, then the time of day.
 const setWhen = (v: string) => { pickDay(WHEN, v.slice(0, 10)); setTime(WHEN, v.slice(11)); };
 const when = () => shownAt(WHEN);
@@ -58,22 +58,39 @@ describe('Reschedule (Tools tab)', () => {
     expect([box('Mix A').checked, box('Mix B').checked, box('Mix C').checked]).toEqual([false, false, false]);
   });
 
-  it('the time starts at the earliest ticked video, the preview follows it, and Apply sends one message with the times it showed', async () => {
+  it('the schedule starts at the earliest ticked video, the videos take its cadence oldest first, and Apply sends the times it showed', async () => {
     const { api, send } = tab({ 'reschedule:list': () => ({ videos }), 'reschedule:apply': () => ({ started: 2 }) });
     renderPanel(view(), api);
     await screen.findByText('Mix A');
     fireEvent.click(box('Mix C'));
     fireEvent.click(box('Mix B'));
     expect(when()).toEqual(showing(toLocalInput(A + 2 * DAY))); // Mix B, the earliest of the two
-    expect(screen.getByText(`2 videos: ${fmtWhen(A + 2 * DAY)} – ${fmtWhen(A + 4 * DAY)} → ${fmtWhen(A + 2 * DAY)} – ${fmtWhen(A + 4 * DAY)}`)).toBeTruthy();
+    // the stored cadence (every 1 day) re-spaces them
+    expect(screen.getByText(`2 videos: ${fmtWhen(A + 2 * DAY)} – ${fmtWhen(A + 4 * DAY)} → ${fmtWhen(A + 2 * DAY)} – ${fmtWhen(A + 3 * DAY)}`)).toBeTruthy();
     const start = new Date(toLocalInput(A + 30 * DAY)).getTime();
     setWhen(toLocalInput(start));
-    expect(screen.getByText(`2 videos: ${fmtWhen(A + 2 * DAY)} – ${fmtWhen(A + 4 * DAY)} → ${fmtWhen(start)} – ${fmtWhen(start + 2 * DAY)}`)).toBeTruthy();
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Every' }), { target: { value: '3' } });
+    expect(screen.getByText(`2 videos: ${fmtWhen(A + 2 * DAY)} – ${fmtWhen(A + 4 * DAY)} → ${fmtWhen(start)} – ${fmtWhen(start + 3 * DAY)}`)).toBeTruthy();
     fireEvent.click(button('Apply to 2 videos'));
-    expect(await screen.findByText(`Move 2 videos 28 days later: ${fmtWhen(A + 2 * DAY)} – ${fmtWhen(A + 4 * DAY)} → ${fmtWhen(start)} – ${fmtWhen(start + 2 * DAY)}?`)).toBeTruthy();
+    expect(await screen.findByText(`Move 2 videos 28 days later: ${fmtWhen(A + 2 * DAY)} – ${fmtWhen(A + 4 * DAY)} → ${fmtWhen(start)} – ${fmtWhen(start + 3 * DAY)}?`)).toBeTruthy();
     expect(send).not.toHaveBeenCalledWith('reschedule:apply', expect.anything()); // nothing moves before the answer
     await act(async () => fireEvent.click(button('Move 2 videos')));
-    expect(send).toHaveBeenCalledWith('reschedule:apply', { items: [{ videoId: 'bbbbbbbbbbb', at: A + 2 * DAY }, { videoId: 'ccccccccccc', at: A + 4 * DAY }], start });
+    expect(send).toHaveBeenCalledWith('reschedule:apply', { items: [{ videoId: 'bbbbbbbbbbb', at: A + 2 * DAY, to: start }, { videoId: 'ccccccccccc', at: A + 4 * DAY, to: start + 3 * DAY }] });
+  });
+
+  it('Per week: the videos take the weekly sequence from the start, the same times the queue would give', async () => {
+    const { api, send } = tab({ 'reschedule:list': () => ({ videos }), 'reschedule:apply': () => ({ started: 3 }) });
+    renderPanel(view(), api);
+    await screen.findByText('Mix A');
+    fireEvent.click(button('All'));
+    fireEvent.click(button('Per week'));
+    fireEvent.click(button('Apply to 3 videos'));
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Move 3 videos' })));
+    const sent = send.mock.calls.find(([t]) => t === 'reschedule:apply')![1] as { items: { videoId: string; to: number }[] };
+    expect(sent.items.map((i) => i.videoId)).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']);
+    const to = sent.items.map((i) => i.to);
+    expect(to[0]! >= new Date(toLocalInput(A)).getTime() && to[0]! < to[1]! && to[1]! < to[2]!).toBe(true);
+    expect(new Set(to.map((t) => new Date(t).toDateString())).size).toBe(3); // never two on one day
   });
 
   it('Apply starts the run: the ticks clear, and the rows follow the run as the tab writes it', async () => {
@@ -126,7 +143,7 @@ describe('Reschedule (Tools tab)', () => {
       const start = new Date(toLocalInput(A - 111 * DAY)).getTime();
       setWhen(toLocalInput(start));
       fireEvent.click(button('Apply to 3 videos'));
-      expect(await screen.findByText(`Move 3 videos 111 days earlier: ${fmtWhen(A)} – ${fmtWhen(A + 4 * DAY)} → ${fmtWhen(start)} – ${fmtWhen(start + 4 * DAY)}?`)).toBeTruthy();
+      expect(await screen.findByText(`Move 3 videos 111 days earlier: ${fmtWhen(A)} – ${fmtWhen(A + 4 * DAY)} → ${fmtWhen(start)} – ${fmtWhen(start + 2 * DAY)}?`)).toBeTruthy();
     });
 
     it('editing only the time keeps the date, and what Apply sends is what the box shows', async () => {
@@ -139,7 +156,7 @@ describe('Reschedule (Tools tab)', () => {
       expect(when()).toEqual(showing(`${day}T03:05`));
       fireEvent.click(button('Apply to 1 videos'));
       await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Move 1 videos' })));
-      expect(send).toHaveBeenCalledWith('reschedule:apply', { items: [{ videoId: 'ccccccccccc', at: A + 4 * DAY }], start: new Date(`${day}T03:05`).getTime() });
+      expect(send).toHaveBeenCalledWith('reschedule:apply', { items: [{ videoId: 'ccccccccccc', at: A + 4 * DAY, to: new Date(`${day}T03:05`).getTime() }] });
     });
 
     it('a focused time box still shows the time Apply would send when the ticks change', async () => {

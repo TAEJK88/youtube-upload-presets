@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { weekConfig, weekField, weekOf, weekSlots, windowOk, withWeek, type WeekConfig } from '../lib/schedule-week';
+import { releaseTimes, weekConfig, weekField, weekOf, weekSlots, windowOk, withWeek, type WeekConfig } from '../lib/schedule-week';
 import type { Schedule } from '../lib/settings';
 
 // 2026-10-13 is a Tuesday; the start is 10:00, before the 17:00–21:00 window.
@@ -263,5 +263,25 @@ describe('week settings', () => {
     expect(weekOf({ ...base, mode: 'week', seed: 5, on: false })).toBe(w);
     expect(weekOf({ ...base, mode: 'week', seed: 6 })).not.toBe(w);
     expect(weekOf({ ...base, mode: 'week', start: 'x' })).toBe(null);
+  });
+});
+
+describe('releaseTimes (Reschedule re-spaces the picked videos)', () => {
+  const base = { on: true, start: '2027-01-10T19:00', every: 2, unit: 'day' as const };
+  it('every N days or hours from the start', () => {
+    const t = new Date(base.start).getTime();
+    expect(releaseTimes(3, base)).toEqual([t, t + 2 * 86400e3, t + 4 * 86400e3]);
+    expect(releaseTimes(2, { ...base, every: 3, unit: 'hour' })).toEqual([t, t + 3 * 3600e3]);
+  });
+  it('the weekly sequence from the start, the same as the queue gives', () => {
+    const s = { ...base, mode: 'week' as const, perWeek: 3, from: '17:00', to: '21:00', seed: 7 };
+    const w = weekSlots(weekConfig({ ...s, anchor: s.start })!);
+    const got = releaseTimes(4, s);
+    expect(got[0]).toBe(w.notBefore(new Date(s.start).getTime()));
+    for (let i = 1; i < 4; i++) expect(got[i]).toBe(w.after(got[i - 1]!));
+  });
+  it('nothing without a start or a count', () => {
+    expect(releaseTimes(2, { ...base, start: '' })).toEqual([]);
+    expect(releaseTimes(0, base)).toEqual([]);
   });
 });
