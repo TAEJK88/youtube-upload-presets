@@ -82,7 +82,7 @@ const MID_RETRY = /Retrying on the draft|ลองใหม่บนฉบับ
 // What the start summary shows of the pending items. Another window changing it after the
 // summary refuses the start like an edit made here (bumpEditRev; review I2).
 const shown = (list: QueueItem[]) => JSON.stringify(list.filter((i) => i.status === 'pending')
-  .map((i) => [i.id, i.presetId, i.publishEdited ? i.publishAt : 0, !!i.thumb, i.txt]));
+  .map((i) => [i.id, i.presetId, i.publishEdited ? i.publishAt : 0, !!i.thumb, i.txt, i.single, i.templateId]));
 
 // Another tab (or the side panel) changed this channel's queue. The tab that is running keeps
 // its own copy: it is the one moving items along. While a save of ours waits, the two copies

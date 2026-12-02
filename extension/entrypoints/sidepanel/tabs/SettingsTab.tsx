@@ -16,6 +16,7 @@ import { Hint, Kv, NumberField, Section, TextField } from '../fields';
 import { Icon } from '../Icon';
 import { useLive, usePanel } from '../panel';
 import { saveFailed } from '../save-failed';
+import { SingleTrackSection } from './SingleTrackSection';
 
 type Flag = 'autoSave' | 'thumb' | 'notify' | 'intercept' | 'autoAcceptInvite' | 'confirmStart' | 'autoApply' | 'quickActions' | 'autoNext';
 
@@ -159,6 +160,8 @@ export function SettingsTab() {
         <Sw k="notify" title={L('แจ้งเตือนเมื่อคิวเสร็จ', 'Notify when the queue finishes')} desc={L('เด้งแจ้งเตือนบนเดสก์ท็อปพร้อมเสียง และโชว์ความคืบหน้าบนชื่อแท็บ เช่น (3/10) — ไปทำอย่างอื่นได้ไม่ต้องเฝ้า', 'Desktop notification with a sound, plus progress in the tab title like (3/10) — no need to keep watching')} />
         <Sw k="intercept" title={L('รับหลายไฟล์จากหน้าต่างของ YouTube', 'Take multiple files from YouTube\'s dialog')} desc={L('เลือกหรือลากหลายไฟล์ในหน้าต่างอัปโหลดปกติของ Studio จะส่งมาเข้าคิวนี้แทน', 'Selecting or dropping multiple files in Studio\'s normal upload dialog sends them to this queue instead')} />
       </Section>
+
+      <SingleTrackSection />
 
       <Section title={L('ความปลอดภัย', 'Safety')} icon="lock">
         <Sw k="autoAcceptInvite" title={L('กดยอมรับคำเชิญสิทธิ์ช่องให้อัตโนมัติ', 'Auto-accept channel permission invites')} desc={L('เปิดลิงก์ ACCEPT INVITATION จากอีเมลของ YouTube แล้วสคริปต์กด Accept ให้', 'Open the ACCEPT INVITATION link from the YouTube email and the script presses Accept for you')} />
