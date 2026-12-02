@@ -19,13 +19,19 @@ export const renderBlocking = (): Plugin => ({
   },
 });
 
+// build-id.txt, written after every other file, so a folder with this id is a finished build
+// (lib/self-reload.ts). Only scripts/auto-update.sh's staged builds (YTUP_OUT_DIR) get it: a
+// release zip may hold only what scripts/release-check.mjs allows, and a build without the file
+// simply never reloads itself.
+export const stampBuild = (outDir: string, staged = !!process.env.YTUP_OUT_DIR): Promise<void> =>
+  staged ? writeFile(join(outDir, 'build-id.txt'), String(Date.now())) : Promise.resolve();
+
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   // scripts/auto-update.sh builds into a staging folder, so the loaded one is never emptied mid-run.
   outDir: process.env.YTUP_OUT_DIR || undefined,
-  // Written after every other file, so a folder with this id is a finished build (lib/self-reload.ts).
   hooks: {
-    'build:done': (wxt) => writeFile(join(wxt.config.outDir, 'build-id.txt'), String(Date.now())),
+    'build:done': (wxt) => stampBuild(wxt.config.outDir),
   },
   vite: () => ({ plugins: [tailwindcss(), renderBlocking()] }),
   manifest: {
