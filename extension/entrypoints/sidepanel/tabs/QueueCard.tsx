@@ -2,20 +2,22 @@ import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'rea
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { NativeSelect } from '@/components/ui/native-select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Progress } from '@/components/ui/progress';
+import { Switch } from '@/components/ui/switch';
 import { THUMB_MAX, TITLE_MAX } from '@/lib/constants';
 import { handles } from '@/lib/file-handles';
 import { L, locale } from '@/lib/i18n';
 import { presetIn } from '@/lib/panel/data';
 import { fmtDur, fmtSize, fmtWhen, isVideo, statusLabel, toLocalInput } from '@/lib/panel/format';
 import { dropHandles, hasFiles, pickAttachments, sendFiles } from '@/lib/panel/intake';
+import { singleCfg, templateOf } from '@/lib/single-track';
 import type { QueueEdit } from '@/lib/studio/queue-edit';
 import type { FileRef, ItemStatus } from '@/lib/studio/queue-runner';
 import type { ViewItem } from '@/lib/studio/queue-view';
 import { cn } from '@/lib/utils';
 import { useAsk } from '../ask';
-import { Chevron, Fold, IconButton, TextField } from '../fields';
+import { Chevron, DateTimeField, Fold, IconButton, TextField } from '../fields';
 import { Icon } from '../Icon';
 import { openTab } from '../open-tab';
 import { useLive, usePanel } from '../panel';
@@ -78,7 +80,8 @@ export function QueueCard({ it, prev, next, open, onOpen }: { it: ViewItem; prev
   const titleEl = useRef<HTMLInputElement>(null);
   const focusTitle = useRef(false);
   const [drag, setDrag] = useState(false);
-  const thumbUrl = useThumbUrl(it.thumb, grantRev);
+  // The stored preview first; reading the file needs read access (older items have no preview).
+  const thumbUrl = useThumbUrl(it.thumb?.preview ? null : it.thumb, grantRev) ?? it.thumb?.preview ?? null;
   const current = it.id === view?.current;
   const editable = waiting(it) && !current;
   // The tab's move refuses a neighbour that can't change (queue-edit canEdit).
@@ -92,6 +95,7 @@ export function QueueCard({ it, prev, next, open, onOpen }: { it: ViewItem; prev
   if (!data) return null;
 
   const p = presetIn(data, it.presetId);
+  const sc = singleCfg(data.settings);
   const status = statusLabel(it.status);
   const at = it.at;
   const bad = editable ? it.timeProblem : '';
@@ -148,7 +152,8 @@ export function QueueCard({ it, prev, next, open, onOpen }: { it: ViewItem; prev
   if (it.txt) {
     const lines = it.txt.trim().split(/\r?\n/).length;
     chips.push(
-      <Chip key="txt" title={it.txt.slice(0, 600)}>
+      <Chip key="txt" className={cn(it.single && 'opacity-60')}
+        title={it.single ? L('ซิงเกิลไม่ใช้ไฟล์ .txt (ไม่มี tracklist และไม่ตรวจ Chapters)', 'A single track does not use the .txt (no tracklist, no chapter check)') : it.txt.slice(0, 600)}>
         <Icon name="file" size={13} /><span>{L(`${it.txtName} · ${lines} บรรทัด`, `${it.txtName} · ${lines} lines`)}</span>
         {editable && <RemoveX onClick={() => edit({ op: 'dropTxt' })} />}
       </Chip>,
@@ -266,6 +271,12 @@ export function QueueCard({ it, prev, next, open, onOpen }: { it: ViewItem; prev
           {!open && <div className={cn('truncate text-xs text-tint/60', it.title.length > TITLE_MAX && 'text-err')} title={it.title}>{it.title || '—'}</div>}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className={cn('text-xs', TONE[status.tone])}>{status.text}</span>
+            {it.single && (
+              <span className="inline-flex items-center gap-1 text-xs text-fg2"
+                title={L('อัปแบบเพลงเดียว: ชื่อจากชื่อไฟล์ คำอธิบายจากเทมเพลต ไม่ใช้พรีเซ็ตและ .txt', 'Uploads as one song: title from the file name, description from a template, no preset or .txt')}>
+                <Icon name="music" size={11} />{L('ซิงเกิล', 'Single track')}
+              </span>
+            )}
             {at !== null && (
               <span className={cn('inline-flex items-center gap-1 text-xs text-fg2', bad && 'text-warn')}
                 title={bad || (it.publishEdited ? L('เวลาที่ตั้งเอง', 'Manually set time') : L('เวลาตามคิว', 'Queue time'))}>
@@ -290,12 +301,41 @@ export function QueueCard({ it, prev, next, open, onOpen }: { it: ViewItem; prev
       </div>
 
       <Fold open={open} lazy className="grid gap-2.5 pt-3">
-        <div>
-          <div className="mb-1 text-xs text-fg2">{L('พรีเซ็ต', 'Preset')}</div>
-          <NativeSelect aria-label={L('พรีเซ็ต', 'Preset')} className="w-full" disabled={!editable} value={p.id} onChange={(e) => edit({ op: 'preset', presetId: e.target.value })}>
-            {data.presets.map((x, i) => <option key={x.id} value={x.id}>{`${i + 1}. ${x.label}`}</option>)}
-          </NativeSelect>
+        <div className="flex items-center gap-2">
+          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
+            <Switch aria-label={L('ซิงเกิล', 'Single track')} disabled={!editable} checked={it.single} onCheckedChange={(v) => edit({ op: 'single', single: v })} />
+            <span className="min-w-0">
+              <b className="block text-[13px] font-medium">{L('ซิงเกิล', 'Single track')}</b>
+              <small className="block text-xs text-fg3">
+                {!it.singleAuto
+                  ? L('ตั้งเองในการ์ดนี้', 'Set on this card')
+                  : sc.auto
+                    ? L(`อัตโนมัติ · คลิปสั้นกว่า ${sc.maxMin} นาที`, `Auto · videos under ${sc.maxMin} min`)
+                    : L('อัตโนมัติปิดอยู่ (ตั้งค่า → ซิงเกิล)', 'Auto is off (Settings → Single track)')}
+              </small>
+            </span>
+          </label>
+          {editable && !it.singleAuto && (
+            <IconButton icon="refresh" title={L('ให้ความยาวคลิปตัดสินอีกครั้ง', 'Decide by video length again')} className="border border-line" onClick={() => edit({ op: 'single', single: null })} />
+          )}
         </div>
+        {it.single ? (
+          <div>
+            <div className="mb-1 text-xs text-fg2">{L('เทมเพลตคำอธิบาย', 'Description template')}</div>
+            <Select disabled={!editable} value={templateOf(sc, it.templateId).id} onValueChange={(v) => edit({ op: 'template', templateId: v })}>
+              <SelectTrigger aria-label={L('เทมเพลตคำอธิบาย', 'Description template')} className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>{sc.templates.map((t, i) => <SelectItem key={t.id} value={t.id}>{`${i + 1}. ${t.label || L('ไม่มีชื่อ', 'Untitled')}`}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        ) : (
+          <div>
+            <div className="mb-1 text-xs text-fg2">{L('พรีเซ็ต', 'Preset')}</div>
+            <Select disabled={!editable} value={p.id} onValueChange={(v) => edit({ op: 'preset', presetId: v })}>
+              <SelectTrigger aria-label={L('พรีเซ็ต', 'Preset')} className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>{data.presets.map((x, i) => <SelectItem key={x.id} value={x.id}>{`${i + 1}. ${x.label}`}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        )}
         <div>
           <div className="mb-1 flex justify-between text-xs text-fg2">
             <span>{L('ชื่อคลิป', 'Video title')}</span>
@@ -304,14 +344,17 @@ export function QueueCard({ it, prev, next, open, onOpen }: { it: ViewItem; prev
           <div className="flex gap-1.5">
             <TextField ref={titleEl} aria-label={L('ชื่อคลิป', 'Video title')} placeholder={L('ชื่อคลิป', 'Video title')} disabled={!editable}
               value={it.title} onValue={(v) => edit({ op: 'title', title: v })} />
-            {editable && it.titleEdited && <IconButton icon="refresh" title={L('สร้างชื่อจากพรีเซ็ตใหม่', 'Regenerate title from preset')} className="border border-line" onClick={() => edit({ op: 'resetTitle' })} />}
+            {editable && it.titleEdited && (
+              <IconButton icon="refresh" className="border border-line" onClick={() => edit({ op: 'resetTitle' })}
+                title={it.single ? L('สร้างชื่อจากชื่อไฟล์ใหม่', 'Regenerate title from file name') : L('สร้างชื่อจากพรีเซ็ตใหม่', 'Regenerate title from preset')} />
+            )}
           </div>
         </div>
         {at !== null && (
           <div>
             <div className="mb-1 text-xs text-fg2">{L('เวลาปล่อย', 'Release time')}</div>
-            <div className={cn('flex items-center gap-1.5', bad && '[&_input]:border-warn')}>
-              <TextField type="datetime-local" aria-label={L('เวลาปล่อย', 'Release time')} disabled={!editable} value={toLocalInput(at)}
+            <div className={cn('flex items-center gap-1.5', bad && '[&_[role=group]>*]:border-warn')}>
+              <DateTimeField label={L('เวลาปล่อย', 'Release time')} disabled={!editable} value={toLocalInput(at)}
                 onValue={(v) => edit({ op: 'publishAt', at: new Date(v).getTime() || null })} />
               <span className={cn('inline-flex items-center gap-1 text-xs whitespace-nowrap text-fg3', bad && 'text-warn')} title={bad || ''}>
                 <Icon name={bad ? 'alert' : 'clock'} size={12} />
@@ -322,7 +365,7 @@ export function QueueCard({ it, prev, next, open, onOpen }: { it: ViewItem; prev
           </div>
         )}
         {/* Not the view's usesArtists: the preset may have just changed here, before the view follows. */}
-        {`${p.title} ${p.description} ${(p.tags || []).join(' ')}`.includes('{artists}') && (
+        {!it.single && `${p.title} ${p.description} ${(p.tags || []).join(' ')}`.includes('{artists}') && (
           <div>
             <div className="mb-1 text-xs text-fg2">
               {L('ศิลปิน', 'Artists')}{' '}

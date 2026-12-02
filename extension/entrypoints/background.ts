@@ -12,6 +12,7 @@ import { acquireRunner, claimWorker, isJob, registerRunnerLock, releaseRunner, r
 import { deleteFiles, sweepHandles } from '@/lib/file-gc';
 import { claimsOpInOrder, ensureLang, mayWrite, moveLegacyQueueInOrder, patchStore, schemaVersionInOrder, writeBackupInOrder } from '@/lib/store-writer';
 import { checkForUpdate, registerUpdateCheck } from '@/lib/update-check';
+import { registerSelfReload } from '@/lib/self-reload';
 
 export default defineBackground(() => {
   // Language first: default preset labels written by migrations depend on it. Idempotent per schemaVersion.
@@ -131,4 +132,7 @@ export default defineBackground(() => {
   // (which is many times a day; lib/update-check.ts lets one request through in 23 h).
   registerUpdateCheck();
   void ready.then(() => checkForUpdate()).catch((e) => console.warn('[ytup] update check', e));
+
+  // Local auto-update: reload once scripts/auto-update.sh has rebuilt this folder (lib/self-reload.ts).
+  registerSelfReload();
 });

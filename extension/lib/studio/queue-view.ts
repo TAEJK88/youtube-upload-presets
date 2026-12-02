@@ -5,9 +5,10 @@ import { storedRef } from '../claims/store';
 import { PROTOCOL, type QueueState } from '../messages';
 import { chanLabel, channelProblem, getChannel, type Channel } from './channel';
 import {
-  currentItemId, effectiveStart, itemPublishAt, itemTracklist, itemVars, queue, queueSlots, refreshChanSched,
+  currentItemId, effectiveStart, itemPublishAt, itemSingle, itemTracklist, itemVars, queue, queueSlots, refreshChanSched,
   scheduleOn, scheduleProblem, startIsPast, takenSlots, type QueueItem,
 } from './queue-runner';
+import { lostFile } from './queue-files';
 import { presetById, settings } from './state';
 import { userscriptHere } from './userscript-here';
 
@@ -29,6 +30,9 @@ export type ViewItem = QueueItem & {
   tracklist: TracklistCheck | null; // the chapter check of the description it will get
   fixChanges: string[]; // what "Fix tracklist" would change (only offered while there are errors)
   claimed: { line: string; song: string; artists: string; times: number }[]; // claimedSongsIn(txt): songs claimed before (4010)
+  lost?: boolean; // lostFile(): picked in Studio's dialog, its File not in this page (absent from an older tab)
+  single: boolean; // itemSingle(): uploads as a single track (no preset, no .txt checks)
+  singleAuto: boolean; // decided by its length, not by the card's switch
 };
 
 export interface ScheduleView {
@@ -76,16 +80,21 @@ export function queueView(state: QueueState): QueueView {
     const editable = it.status === 'pending' || it.status === 'error';
     const p = presetById(it.presetId);
     const at = itemPublishAt(it);
-    const tracklist = it.txt ? itemTracklist(it) : null;
+    const single = itemSingle(it);
+    const readsTxt = !!it.txt && !single; // a single track's .txt is not used, so not checked
+    const tracklist = readsTxt ? itemTracklist(it) : null;
     return {
       ...structuredClone(it),
       at,
       timeProblem: editable ? scheduleProblem(at) : '',
       artists: itemVars(it).artists,
-      usesArtists: `${p.title} ${p.description} ${(p.tags || []).join(' ')}`.includes('{artists}'),
+      usesArtists: !single && `${p.title} ${p.description} ${(p.tags || []).join(' ')}`.includes('{artists}'),
       tracklist,
       fixChanges: tracklist && tracklist.errors.length && editable ? fixChapters(it.txt).changes : [],
-      claimed: it.txt ? claimedIn(it.txt) : [],
+      claimed: readsTxt ? claimedIn(it.txt) : [],
+      lost: lostFile(it),
+      single,
+      singleAuto: typeof it.single !== 'boolean',
     };
   });
   return {

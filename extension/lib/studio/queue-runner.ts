@@ -5,6 +5,7 @@ import { L, locale } from '../i18n';
 import { visLabels } from '../presets';
 import { weekOf } from '../schedule-week';
 import { BATCH_MAX, wholeIn } from '../settings';
+import { isSingleItem, singleCfg, singleMeta, type UploadMeta } from '../single-track';
 import { makeTitle, pad, renderDesc, renderDescFull, renderTags } from '../template';
 import { detailsOpen, fillDetails, getDialog, getTitleBox, isVisible, sleep, uploadDialogOpen, waitFor } from './automation';
 import { buildVars, chanLabel, channelProblem, getChannel, refreshCfg } from './channel';
@@ -21,11 +22,13 @@ import {
   ackNoticeDialogs, closeAfterDialogs, closeStudioUploadDialog, dialogError, goToVisibility, injectingFile,
   injectUploadFile, openFilePicker, setThumbnail, thumbUnusable, uploadProgressText,
 } from './upload-dialog';
+import { thumbPreview } from './thumb-preview';
 import { videoDuration } from './video-duration';
 
 export type FileSrc = 'bridge' | 'page';
 export interface FileMeta { name: string; size: number; type: string }
 export interface FileRef extends FileMeta { id: string; src: FileSrc }
+export interface ThumbRef extends FileRef { preview?: string } // thumb-preview.ts
 // A File handed to addFiles(), tagged with its item / file-store id and where it lives.
 export type QFile = File & { qid: string; src: FileSrc };
 export const fileMeta = (f: File): FileMeta => ({ name: f.name, size: f.size, type: f.type });
@@ -51,7 +54,7 @@ export interface QueueItem {
   msg: string;
   txt: string;
   txtName: string;
-  thumb: FileRef | null;
+  thumb: ThumbRef | null;
   duration: number;
   durState?: 'loading' | 'ok' | 'fail';
   prev?: UploadRecord | null; // the same file was uploaded to this channel before
@@ -63,6 +66,8 @@ export interface QueueItem {
   draftId?: string;
   fromDraft?: boolean; // queued from a draft ticked in Studio's Content list: it has no file, only its draft
   videoId?: string;
+  single?: boolean; // the card's Single track switch; absent = decided by length (lib/single-track.ts)
+  templateId?: string; // a single track's description template; absent = the default one
 }
 
 // A draft ticked in Studio's Content list (lib/studio/draft-select.ts): its video id, its title
@@ -83,7 +88,7 @@ export const setQueueKeyed = (fn: () => boolean) => { queueKeyed = fn; };
 const NO_CHANNEL = () => L('ยังไม่รู้ว่าแท็บนี้อยู่ช่องไหน คิวจึงยังไม่ถูกบันทึก — รอสักครู่แล้วกดเริ่มอีกครั้ง', "This tab doesn't know its channel yet, so the queue isn't saved — wait a moment, then click Start again");
 
 // What saveMemo() keeps per channel and file (channel|name|size) so re-adding it there restores the edits.
-interface Memo { title?: string; artists?: string; publishAt?: number; presetId?: string; t: number }
+interface Memo { title?: string; artists?: string; publishAt?: number; presetId?: string; single?: boolean; templateId?: string; t: number }
 
 // One Studio tab runs the queue at a time (lib/runner-lock.ts, through the background).
 let lock = { acquire: async () => true, release: () => {} };
@@ -164,8 +169,8 @@ async function attachTxt(it: QueueItem, file: File) {
   it.txt = await readText(file);
   it.txtName = file.name;
 }
-function attachThumb(it: QueueItem, file: QFile) {
-  it.thumb = { id: file.qid, src: file.src, ...fileMeta(file) };
+async function attachThumb(it: QueueItem, file: QFile) {
+  it.thumb = { id: file.qid, src: file.src, ...fileMeta(file), preview: await thumbPreview(file) };
 }
 
 // รับไฟล์ปนกันได้: คลิป + .txt + ภาพปก จับคู่ด้วยชื่อไฟล์ (ไม่รวมนามสกุล)
@@ -189,6 +194,8 @@ function saveMemo() {
       if (it.artistsEdited) m.artists = it.artists;
       if (it.publishEdited && it.publishAt) m.publishAt = it.publishAt;
       if (it.presetId !== activeId) m.presetId = it.presetId;
+      if (typeof it.single === 'boolean') m.single = it.single;
+      if (it.templateId) m.templateId = it.templateId;
       if (Object.keys(m).length) memo[k] = { ...m, t: Date.now() };
       else delete memo[k];
     }
@@ -209,6 +216,8 @@ function restoreMemo(items: QueueItem[]): number {
     if (typeof m.title === 'string') { it.title = m.title; it.titleEdited = true; }
     if (typeof m.artists === 'string') { it.artists = m.artists; it.artistsEdited = true; }
     if (m.publishAt && m.publishAt > Date.now() + SCHEDULE_MIN_LEAD) { it.publishAt = m.publishAt; it.publishEdited = true; }
+    if (typeof m.single === 'boolean') it.single = m.single;
+    if (typeof m.templateId === 'string') it.templateId = m.templateId;
     n++;
   }
   return n;
@@ -234,7 +243,8 @@ async function addFiles(fileList: Iterable<QFile>): Promise<void> {
     queue.push(it);
     added.push(it);
     it.durState = 'loading';
-    videoDuration(file).then((d) => { it.duration = d; it.durState = d ? 'ok' : 'fail'; ui.item(it); }); // ใช้เช็ก timestamp เกินความยาวคลิป
+    // ใช้เช็ก timestamp เกินความยาวคลิป; the length also decides a single track, so titles follow
+    videoDuration(file).then((d) => { it.duration = d; it.durState = d ? 'ok' : 'fail'; assignNumbers(); ui.item(it); });
   }
   const byKey = new Map<string, QueueItem>();
   for (const it of queue) if (it.status !== 'done') byKey.set(baseKey(it.file.name), it);
@@ -246,7 +256,7 @@ async function addFiles(fileList: Iterable<QFile>): Promise<void> {
     if (isTxt(f) || isImg(f)) {
       if (!it) { unmatched++; continue; }
       if (isTxt(f)) { await attachTxt(it, f); txtN++; }
-      else { attachThumb(it, f); imgN++; }
+      else { await attachThumb(it, f); imgN++; }
       it.titleEdited = false;
     } else skipped++;
   }
@@ -290,9 +300,17 @@ function addDrafts(rows: DraftRow[]): number {
 }
 
 // แจกเลข {n} ตามลำดับในคิว แยกตามพรีเซ็ต แล้วสร้างชื่อใหม่ให้คลิปที่ยังไม่ได้แก้ชื่อเอง
+// A single track uses no preset, so it takes no EP number from one.
 function assignNumbers() {
   const next: Record<string, number> = {};
   for (const it of queue) {
+    if (itemSingle(it)) {
+      if (it.status === 'pending' || it.status === 'error') {
+        it.n = 0;
+        if (!it.titleEdited) it.title = itemMeta(it).title;
+      }
+      continue;
+    }
     const base = next[it.presetId] ?? (counters[it.presetId] || 0);
     if (it.status === 'uploading' || it.status === 'review') {
       next[it.presetId] = Math.max(base, it.n);
@@ -382,8 +400,23 @@ const toLocalInput = (ms: number) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-const itemVars = (it: QueueItem) =>
-  buildVars(it.file.name, it.n, it.txt, { preset: presetById(it.presetId), artists: it.artistsEdited ? it.artists : '' });
+// A single track (lib/single-track.ts) reads neither its .txt nor a preset.
+const itemSingle = (it: QueueItem) => isSingleItem(it, singleCfg(settings));
+const itemVars = (it: QueueItem) => (itemSingle(it)
+  ? buildVars(it.file.name, it.n, '')
+  : buildVars(it.file.name, it.n, it.txt, { preset: presetById(it.presetId), artists: it.artistsEdited ? it.artists : '' }));
+// What the item uploads with (the title unless typed by hand): its preset's, or a single track's.
+function itemMeta(it: QueueItem): UploadMeta {
+  const vars = itemVars(it);
+  if (itemSingle(it)) return singleMeta(vars, singleCfg(settings), it.templateId);
+  const p = presetById(it.presetId);
+  return { title: makeTitle(p, vars), description: renderDesc(p, vars), tags: renderTags(p, vars), visibility: p.visibility || 'PRIVATE' };
+}
+// Is the item's .txt read as a tracklist (the chapter check, claimed songs)? Not a single track's.
+const checksTxt = (it: QueueItem) => !!it.txt && !itemSingle(it);
+// A pending item whose length, still being read, decides whether it is a single track.
+const lengthUndecided = () => singleCfg(settings).auto
+  && queue.some((i) => i.status === 'pending' && i.durState === 'loading' && typeof i.single !== 'boolean');
 // ผลตรวจ tracklist ของคลิปในคิว (เช็กจากคำอธิบายที่จะอัปจริง)
 function itemTracklist(it: QueueItem) {
   const full = renderDescFull(presetById(it.presetId), itemVars(it));
@@ -401,8 +434,10 @@ function setItem(it: QueueItem, status: ItemStatus, msg = '') {
 
 async function uploadOne(it: QueueItem): Promise<void> {
   const p = presetById(it.presetId);
+  const single = itemSingle(it);
   const vars = itemVars(it);
-  const title = it.titleEdited ? it.title.slice(0, TITLE_MAX) : makeTitle(p, vars);
+  const meta = itemMeta(it);
+  const title = it.titleEdited ? it.title.slice(0, TITLE_MAX) : meta.title;
 
   const publishAt = itemPublishAt(it);
   if (scheduleProblem(publishAt)) throw new Error(`${scheduleProblem(publishAt)} (${fmtWhen(publishAt!)})`);
@@ -429,10 +464,9 @@ async function uploadOne(it: QueueItem): Promise<void> {
   await waitFor(() => titleBox.textContent.trim(), 8000); // รอ Studio ใส่ชื่อไฟล์ก่อน จะได้ไม่ทับของเรา
   await sleep(800);
 
-  const description = renderDesc(p, vars);
-  const tagsOk = await fillDetails({ title, description, tags: renderTags(p, vars) });
+  const { description, tags, visibility: vis } = meta;
+  const tagsOk = await fillDetails({ title, description, tags });
   it.draftId = dialogVideoId() || it.draftId; // อาจยังไม่มีลิงก์ จะอ่านซ้ำก่อนกด Save
-  const vis = p.visibility || 'PRIVATE';
   let note = tagsOk ? '' : L(' (หาช่องแท็กไม่เจอ)', ' (tags field not found)');
   if (settings.thumb && it.thumb) {
     // Studio เปิดให้ใส่ภาพปกหลังวิดีโออัปขึ้นไปแล้ว -> ลองทุก ~10 วินาทีจนสำเร็จ หรือครบเวลาที่ตั้งไว้
@@ -495,8 +529,10 @@ async function uploadOne(it: QueueItem): Promise<void> {
   await sleep(1500);
   closeAfterDialogs();
 
-  counters[p.id] = Math.max(counters[p.id] || 0, it.n);
-  save('counters', counters);
+  if (!single) {
+    counters[p.id] = Math.max(counters[p.id] || 0, it.n);
+    save('counters', counters);
+  }
   if (publishAt) {
     it.publishFinal = publishAt;
     if (!it.publishEdited) {
@@ -555,7 +591,7 @@ async function runQueue() {
   // tracklist ที่ YouTube จะไม่สร้าง Chapters ให้ — ถามก่อนเริ่ม (อัปไปแล้วต้องตามแก้คำอธิบายทีละคลิป)
   assignNumbers();
   const pendingItems = queue.filter((i) => i.status === 'pending');
-  const badTl = pendingItems.filter((i) => i.txt).map((i) => [i, itemTracklist(i)] as const).filter(([, tc]) => tc.errors.length);
+  const badTl = pendingItems.filter(checksTxt).map((i) => [i, itemTracklist(i)] as const).filter(([, tc]) => tc.errors.length);
   const badTime = pendingItems.filter((i) => scheduleProblem(itemPublishAt(i)));
   const prevUp = pendingItems.filter((i) => i.prev);
   await refreshForStart(); // เช็กคลิปที่ตั้งเวลาไว้ในช่องล่าสุด ก่อนแสดงเวลาที่จะใช้จริง
@@ -904,14 +940,15 @@ export const bumpEditRev = () => {
 };
 const pendingIds = () => queue.filter((i) => i.status === 'pending').map((i) => i.id);
 // What the summary showed that settings and presets decide, apart from the queue itself: the
-// schedule, thumbnails on/off and the pending items' presets' visibility. A change made in
-// another window between the summary and the confirm refuses the start (3b review M11).
+// schedule, thumbnails on/off and the pending items' visibility (their preset's, or the
+// single-track one) and whether each is a single track. A change made in another window
+// between the summary and the confirm refuses the start (3b review M11).
 export function startSig(): string {
   const pending = queue.filter((i) => i.status === 'pending');
   return JSON.stringify([
     settings.schedule,
     settings.thumb,
-    pending.map((i) => presetById(i.presetId).visibility || 'PRIVATE'),
+    pending.map((i) => [itemMeta(i).visibility, itemSingle(i)]),
   ]);
 }
 function bindingProblem(seen: StartBinding): string {
@@ -1035,10 +1072,13 @@ export async function startSummary(): Promise<StartSummary | { error: string }> 
   await freshCfg();
   const problem = channelProblem();
   if (problem) return { error: '⛔ ' + problem };
+  // A length still being read may yet make a video a single track: what the summary shows
+  // (title, description, visibility) would not be what uploads.
+  if (lengthUndecided()) return { error: L('ยังอ่านความยาวคลิปไม่เสร็จ — รอสักครู่แล้วกดเริ่มอีกครั้ง', 'Still reading the video lengths — wait a moment, then click Start again') };
   assignNumbers();
   ui.queue();
   const pendingItems = queue.filter((i) => i.status === 'pending');
-  const badTl = pendingItems.filter((i) => i.txt).map((i) => [i, itemTracklist(i)] as const).filter(([, tc]) => tc.errors.length);
+  const badTl = pendingItems.filter(checksTxt).map((i) => [i, itemTracklist(i)] as const).filter(([, tc]) => tc.errors.length);
   const badTime = pendingItems.filter((i) => scheduleProblem(itemPublishAt(i)));
   const prevUp = pendingItems.filter((i) => i.prev);
   await refreshForStart();
@@ -1054,8 +1094,8 @@ export async function startSummary(): Promise<StartSummary | { error: string }> 
     editRev,
     sig: startSig(),
     times: pendingItems.map(itemPublishAt).filter((t): t is number => !!t).sort((a, b) => a - b),
-    vis: [...new Set(pendingItems.map((i) => presetById(i.presetId).visibility || 'PRIVATE'))].join(', '),
-    noTxt: pendingItems.filter((i) => !i.txt).length,
+    vis: [...new Set(pendingItems.map((i) => itemMeta(i).visibility))].join(', '),
+    noTxt: pendingItems.filter((i) => !i.txt && !itemSingle(i)).length, // a single track needs none
     noThumb: settings.thumb ? pendingItems.filter((i) => !i.thumb).length : 0,
     badTime: badTime.map((i) => ({ name: i.file.name, at: itemPublishAt(i) ?? 0 })),
     prevUp: prevUp.map((i) => ({ name: i.file.name, title: i.prev?.title || i.prev?.videoId || '' })),
@@ -1069,5 +1109,6 @@ export {
   uploadProg, pollUploadProgress, queue, running, stopReq, uploadBusy, isVideo, isTxt, isImg, baseKey, readText,
   saveMemo, restoreMemo, addFiles, addDrafts, assignNumbers, scheduleOn, stepMs, itemPublishAt, queueSlots, takenSlots,
   refreshChanSched, effectiveStart, startIsPast, scheduleProblem, fmtWhen, toLocalInput, itemVars, itemTracklist,
+  itemSingle, itemMeta,
   setItem, uploadOne, dialogVideoId, getUploads, logUpload, uploadOf, uploadsCSV, downloadCSV, runQueue,
 };

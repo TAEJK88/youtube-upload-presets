@@ -1,3 +1,5 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'wxt';
@@ -19,6 +21,12 @@ export const renderBlocking = (): Plugin => ({
 
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
+  // scripts/auto-update.sh builds into a staging folder, so the loaded one is never emptied mid-run.
+  outDir: process.env.YTUP_OUT_DIR || undefined,
+  // Written after every other file, so a folder with this id is a finished build (lib/self-reload.ts).
+  hooks: {
+    'build:done': (wxt) => writeFile(join(wxt.config.outDir, 'build-id.txt'), String(Date.now())),
+  },
   vite: () => ({ plugins: [tailwindcss(), renderBlocking()] }),
   manifest: {
     // The public half of the owner's key: it fixes the extension's id

@@ -197,3 +197,19 @@ export function weekOf(s: Schedule): WeekSlots | null {
   if (kept?.key !== key) kept = { key, slots: weekSlots(c) };
   return kept.slots;
 }
+
+// n release times from s.start on, as the queue would give them: every N days/hours, or the
+// weekly sequence counted from the start (Reschedule re-spaces the picked videos with this).
+export function releaseTimes(n: number, s: Schedule): number[] {
+  const start = new Date(s.start).getTime();
+  if (!Number.isFinite(start) || n < 1) return [];
+  const c = s.mode === 'week' ? weekConfig({ ...s, anchor: s.start }) : null;
+  if (c) {
+    const w = weekSlots(c);
+    const out = [w.notBefore(start)];
+    while (out.length < n) out.push(w.after(out[out.length - 1]!));
+    return out;
+  }
+  const step = Math.max(1, Number(s.every) || 1) * (s.unit === 'hour' ? 3600e3 : 86400e3);
+  return Array.from({ length: n }, (_, i) => start + i * step);
+}

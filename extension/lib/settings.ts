@@ -1,5 +1,7 @@
+import type { Visibility } from './constants';
 import { resolveLang, type Lang } from './i18n';
 import { keepWindow } from './schedule-week';
+import { DEFAULT_TEMPLATE_ID, defaultSingleTemplates, SINGLE_MAX_MIN_DEFAULT, TITLE_END_DEFAULT, type SingleTemplate } from './single-track';
 import { load } from './storage';
 
 // First clip goes out at `start`, each next one `every` hours/days later.
@@ -36,10 +38,18 @@ export interface Settings {
   notify: boolean; // desktop notification + sound when the queue ends
   schedule: Schedule;
   lang?: Lang;
+  // Single track (lib/single-track.ts): one song per video, no preset. Read through singleCfg().
+  singleAuto: boolean; // a video shorter than singleMaxMin minutes is a single track
+  singleMaxMin: number;
+  singleTags: string[];
+  singleVisibility: Visibility;
+  singleTemplates: SingleTemplate[]; // description templates to pick from
+  singleTemplateId: string; // the template a new single track gets
+  singleTitleEnd: string; // added after the song name in a single track's title; '' = none
 }
 
 export const defaultSettings = (legacy: { autoApply?: boolean; autoNext?: boolean } = {}): Settings => ({
-  autoApply: legacy.autoApply ?? true,
+  autoApply: legacy.autoApply ?? false,
   autoNext: legacy.autoNext ?? false,
   autoSave: true,
   thumb: true,
@@ -62,6 +72,13 @@ export const defaultSettings = (legacy: { autoApply?: boolean; autoNext?: boolea
   quickActions: true,
   notify: true,
   schedule: { on: false, start: '', every: 1, unit: 'day' },
+  singleAuto: true,
+  singleMaxMin: SINGLE_MAX_MIN_DEFAULT,
+  singleTags: [],
+  singleVisibility: 'PRIVATE',
+  singleTemplates: defaultSingleTemplates(),
+  singleTemplateId: DEFAULT_TEMPLATE_ID,
+  singleTitleEnd: TITLE_END_DEFAULT,
 });
 
 // What the userscript's settings object held: defaults (with the pre-settings
@@ -86,7 +103,7 @@ export function cleanLimits<T extends object>(s: T): T {
 // only writer of settings (store:patch).
 export async function loadSettings(): Promise<Settings> {
   const [autoApply, autoNext, stored] = await Promise.all([
-    load('autoApply', true),
+    load('autoApply', false),
     load('autoNext', false),
     load<Partial<Settings>>('settings', {}),
   ]);
