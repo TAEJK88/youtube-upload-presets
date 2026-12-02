@@ -3,6 +3,40 @@
 The version is `version` in `package.json` (the manifest's version). A release is the tag
 `v<version>` on GitHub with the zip attached.
 
+## 5.2.6 — 2026-12-02
+
+A short video can now upload as a single song, without a preset. To update, follow README,
+"Update"; the extension ID stays `cllefnlbgkbdnmifojjflfcpholhniio`, so presets, settings and
+history stay.
+
+- **Single-track mode.** A queued video shorter than 20 minutes uploads as one song once its
+  length is read. It uses no preset and no .txt, so there are no tracklist, chapter or
+  claimed-song checks, and it takes no preset EP number. The switch on each queue card overrides
+  the length either way, and Start waits until the queued videos' lengths are read.
+- **Title from the file name, plus an ending.** A single track's title is its file name in Title
+  Case followed by the title ending, "(Official Music)" by default: `midnight drive.mp4` uploads
+  as "Midnight Drive (Official Music)". The ending is not added twice, and a long name is cut so
+  the ending still fits in 100 characters. Change or clear it in Settings → Single track → Title
+  ending.
+- **Your own description templates.** Settings → Single track keeps a list of description
+  templates and the default one; a queue card can pick another. `{name}` is the song name without
+  the ending. Tags and visibility (Private by default) are set there too, apart from presets.
+- **YouTube's single-file dialog too.** With Settings → Single-file upload → Auto-fill details on,
+  a short video picked or dropped in Studio's own upload dialog is filled in the same way.
+
+Also new since 5.2.5:
+
+- **Reschedule** in the Tools tab moves scheduled videos to new release times, with the same
+  Schedule releases controls as the Upload tab.
+- **Re-add lost files** brings back every file lost to a Studio reload in one pick.
+- Each claim in the Copyright tab shows the tracklist song where the claim starts.
+- Release times use a calendar and a time picker, with Now and Tomorrow chips; thumbnails keep
+  their preview.
+- Manual uploads in YouTube's dialog no longer fill in details unless Auto-fill details is on.
+- CSV exports no longer contain cells a spreadsheet would run as a formula.
+- Stop also stops a copyright follow-up check or Auto-pilot cycle already waiting on YouTube, and
+  Studio's release dates are matched again when shown without leading zeros.
+
 ## 5.2.5 — 2026-10-25
 
 Each YouTube channel now has its own upload queue. To update, follow README, "Update"; the
