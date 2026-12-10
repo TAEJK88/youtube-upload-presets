@@ -156,6 +156,20 @@ describe('queue card', () => {
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('42');
   });
 
+  // lib/studio/bg-uploads.ts: 2026-12-10 the cards said Done while Studio still uploaded six files.
+  it('a saved video Studio is still receiving says so, with the percent its tab reads, not Done', () => {
+    const view = viewWith([{ status: 'done', bgUpload: 'going' }]);
+    renderPanel(<QueueCard it={view.items[0]!} open={false} onOpen={() => {}} />, fakePanel({ view }),
+      fakeLive({ liveState: state({ bg: { [view.items[0]!.id]: 46 } }) }));
+    expect(screen.getByText('Uploading in Studio 46%')).toBeTruthy();
+    expect(screen.queryByText('Done')).toBeNull();
+  });
+
+  it('a saved video whose upload was cut off says it, and where it resumes', () => {
+    one({ status: 'done', bgUpload: 'cut' });
+    expect(screen.getByText('Upload cut off — open Content in Studio to resume')).toBeTruthy();
+  });
+
   it('a card whose tracklist has songs claimed before shows the chip with them', () => {
     one({ txt: 'x', claimed: [{ line: 'Lena - Midnight Rain', song: 'Midnight Rain', artists: 'Lena', times: 2 }] });
     const chip = screen.getByText('1 song(s) previously claimed');

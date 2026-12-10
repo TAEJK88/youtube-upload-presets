@@ -26,7 +26,14 @@ export const SEL = {
   // neither was in the page for 2 minutes while uploads ran in the owner's Chrome that day: a
   // guess that has not paid off yet. What is verified is uploadProgress above, inside an open
   // dialog: "Uploading 5% ... 8 minutes left" (lib/studio/queue-batch.ts).
+  // Seen 2026-12-10 in the owner's Chrome, with five uploads going after their dialogs closed: the
+  // monitor was there, one row per file (lib/studio/bg-uploads.ts V1).
   uploadMonitor: 'ytcp-multi-progress-monitor, ytcp-uploads-mini-indicator',
+  monitorRow: 'ytcp-multi-progress-monitor li.row',
+  monitorTitle: '.progress-title', // the file name
+  monitorStatus: '.progress-status-text', // "46% uploaded"
+  // Seen 2026-12-10: a Content row of a cut upload holds its own file input (bg-uploads.ts V2).
+  resumeInput: 'input[type=file][name=Filedata]',
   // Not from the userscript (P5-draft-retry), and UNVERIFIED: nothing here was seen in Chrome.
   // A video's row in the Content list; a draft's row is believed to hold an "Edit draft" button
   // (TXT.editDraft) that opens the same ytcp-uploads-dialog. The row is matched by the video id in

@@ -1,6 +1,7 @@
 import { setClaims } from '../studio/queue-runner';
 import { listScheduled } from './claims';
 import { initClaimsStore } from './store';
+import { videoStates } from './video-states';
 import { setYoutubei } from './youtubei';
 
 // The Studio content script's link from the copyright module to Studio's API (through the MAIN
@@ -8,7 +9,7 @@ import { setYoutubei } from './youtubei';
 // Claims.listScheduled, user.js 1899). Returns the undo for the content script's teardown.
 export function wireClaims(call: (path: string, body: Record<string, unknown>) => Promise<unknown>): () => void {
   setYoutubei(call);
-  setClaims({ listScheduled });
+  setClaims({ listScheduled, videoStates });
   return () => {
     setYoutubei(null);
     setClaims(null);

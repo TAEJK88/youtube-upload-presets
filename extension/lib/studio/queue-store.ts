@@ -2,6 +2,7 @@ import { browser } from 'wxt/browser';
 import { repairCascade } from '../drafts';
 import { L } from '../i18n';
 import { queueKey } from '../storage';
+import { uploadingHere } from './bg-uploads';
 import { sayRetry } from './draft-retry';
 import { mergeQueue } from './queue-merge';
 import { abortedRun, abortRun, bumpEditRev, otherTabRunning, queue, running, setOtherTabRuns, setQueueKeyed, type QueueItem } from './queue-runner';
@@ -182,7 +183,9 @@ export async function followOtherTab(runs: boolean): Promise<void> {
 // writes a waiting save too.
 export function installUnloadGuard(): () => void {
   const guard = (e: BeforeUnloadEvent) => {
-    if (running || queue.some((i) => (i.status === 'pending' || i.status === 'error') && i.src === 'page' && !i.fromDraft)) { // a card from a draft keeps nothing in the page
+    // A card from a draft keeps nothing in the page. Uploads this page still sends after their
+    // dialogs closed are cut off by a reload too (lib/studio/bg-uploads.ts).
+    if (running || queue.some((i) => (i.status === 'pending' || i.status === 'error') && i.src === 'page' && !i.fromDraft) || uploadingHere(document)) {
       e.preventDefault();
       e.returnValue = '';
     }

@@ -30,6 +30,8 @@ export interface QueueState {
   paused: { until: number; channel: string; name: string } | null;
   rev: number;
   channel: ChannelView; // what the channel bar shows; a change makes the panel re-read
+  // Item id -> percent Studio shows for a done video's file this tab still sends (bg-uploads.ts).
+  bg?: Record<string, number>;
 }
 
 // Reschedule (Tools tab): the channel's scheduled videos, and the run one Apply started (`started`:

@@ -107,12 +107,14 @@ const CHECKS: Record<string, (a: Obj) => void> = {
       optNum(s.endMillis, `matches[${i}]`);
     });
   },
-  // adsIsOn (5373): one video's monetization setting
+  // adsIsOn (5373): one video's monetization setting; videoStates (video-states.ts): status and length
   'creator/get_creator_videos': (a) => {
     list(a.videos, 'videos').forEach((v, i) => {
       const at = `videos[${i}]`;
       const o = obj(v, at);
       videoId(o.videoId, `${at}.videoId`);
+      optStr(o.status, `${at}.status`);
+      optStr(o.lengthSeconds, `${at}.lengthSeconds`);
       const am = optObj(optObj(o.monetization, `${at}.monetization`).adMonetization, `${at}.monetization`);
       optStr(am.userSetMonetization, `${at}.monetization`);
       optStr(am.effectiveStatus, `${at}.monetization`);

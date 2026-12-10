@@ -160,6 +160,35 @@ describe('wireClaims (deferred item 9: the schedule avoids the channel\'s schedu
     expect(Q.Claims).toBe(null);
     await expect(yti('creator/list_creator_videos', {})).rejects.toThrow("Studio hasn't finished loading");
   });
+
+  // lib/studio/bg-uploads.ts V5: has Studio the whole file of a video saved before its upload ended?
+  it('gives the queue videoStates: status and length of the asked videos, with only those fields asked', async () => {
+    const call = vi.fn(async () => ({ videos: [
+      { videoId: 'AAAAAAAAAAA', status: 'VIDEO_STATUS_UPLOADED', lengthSeconds: '9052' },
+      { videoId: 'BBBBBBBBBBB', status: 'VIDEO_STATUS_UPLOADED', lengthSeconds: '0' },
+    ] }));
+    const off = wireClaims(call);
+    try {
+      expect(await Q.Claims!.videoStates!(['AAAAAAAAAAA', 'BBBBBBBBBBB'])).toEqual([
+        { videoId: 'AAAAAAAAAAA', status: 'VIDEO_STATUS_UPLOADED', lengthSeconds: 9052 },
+        { videoId: 'BBBBBBBBBBB', status: 'VIDEO_STATUS_UPLOADED', lengthSeconds: 0 },
+      ]);
+      expect(call).toHaveBeenCalledWith('creator/get_creator_videos', {
+        failOnError: false, videoIds: ['AAAAAAAAAAA', 'BBBBBBBBBBB'], mask: { videoId: true, status: true, lengthSeconds: true },
+      });
+    } finally {
+      off();
+    }
+  });
+
+  it('videoStates never hands the queue a status that is not text', async () => {
+    const off = wireClaims(async () => ({ videos: [{ videoId: 'AAAAAAAAAAA', status: 7, lengthSeconds: '0' }] }));
+    try {
+      await expect(Q.Claims!.videoStates!(['AAAAAAAAAAA'])).rejects.toThrow(/^Unexpected answer from creator\/get_creator_videos \(videos\[0\]/);
+    } finally {
+      off();
+    }
+  });
 });
 
 describe("the queue's schedule and the channel's scheduled videos (deferred item 9, end to end)", () => {

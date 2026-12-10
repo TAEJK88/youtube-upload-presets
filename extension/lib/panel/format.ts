@@ -7,4 +7,4 @@ export const fmtDur = (sec: number) => {
   const t = Math.round(sec), hh = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = t % 60;
   return (hh ? hh + ':' + pad(mm) : mm) + ':' + pad(ss);
 };
-export { fmtWhen, isImg, isTxt, isVideo, readText, statusLabel, toLocalInput } from '../queue-format';
+export { bgLabel, fmtWhen, isImg, isTxt, isVideo, readText, statusLabel, toLocalInput } from '../queue-format';
