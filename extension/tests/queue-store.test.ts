@@ -517,6 +517,30 @@ describe('queue store', () => {
     }
   });
 
+  // 2026-12-10: a reload after the run cut six uploads this tab was still sending (bg-uploads.ts).
+  it('asks before the page goes while this tab still sends uploads, also with no run going', () => {
+    const doc = makeDocument();
+    const status = Object.assign(doc.createElement('span'), { text: '40% uploaded' });
+    status.setAttribute('class', 'progress-status-text');
+    const title = Object.assign(doc.createElement('span'), { text: 'A.mp4' });
+    title.setAttribute('class', 'progress-title');
+    const row = doc.createElement('li');
+    row.setAttribute('class', 'row');
+    doc.body.append(doc.createElement('ytcp-multi-progress-monitor').append(row.append(title, status)));
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('document', doc);
+    try {
+      const dispose = installUnloadGuard();
+      const leave = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+      expect(leave()).toBe(true);
+      status.text = '100% uploaded';
+      expect(leave()).toBe(false);
+      dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('follows changes from elsewhere', async () => {
     await initState(async () => SCHEMA_VERSION);
     restoreQueue(true, A);

@@ -176,6 +176,22 @@ describe('content ui', () => {
     ui.item(it);
     expect(send.mock.calls.filter(([type]) => type === 'files:delete')).toEqual([['files:delete', ['a', 't']]]);
   });
+
+  // lib/studio/bg-uploads.ts: a cut upload is resumed with its file, so the file stays until
+  // Studio has all of it (2026-12-10: the files had gone, the six cut uploads needed picking by hand).
+  it("keeps a done item's files while Studio is still receiving them, and lets them go once it has", () => {
+    const send = vi.mocked(messages.sendMessage);
+    const ui = createContentUi();
+    const it = item('a', { status: 'done', bgUpload: 'going' });
+    Q.queue.push(it);
+    ui.item(it);
+    it.bgUpload = 'cut';
+    ui.item(it);
+    expect(send).not.toHaveBeenCalledWith('files:delete', expect.anything());
+    it.bgUpload = undefined;
+    ui.item(it);
+    expect(send.mock.calls.filter(([type]) => type === 'files:delete')).toEqual([['files:delete', ['a']]]);
+  });
 });
 
 // renderQueue() ran assignNumbers() (4026): every add and Remove showed fresh

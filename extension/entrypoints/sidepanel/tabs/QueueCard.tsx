@@ -9,7 +9,7 @@ import { THUMB_MAX, TITLE_MAX } from '@/lib/constants';
 import { handles } from '@/lib/file-handles';
 import { L, locale } from '@/lib/i18n';
 import { presetIn } from '@/lib/panel/data';
-import { fmtDur, fmtSize, fmtWhen, isVideo, statusLabel, toLocalInput } from '@/lib/panel/format';
+import { bgLabel, fmtDur, fmtSize, fmtWhen, isVideo, statusLabel, toLocalInput } from '@/lib/panel/format';
 import { dropHandles, hasFiles, pickAttachments, sendFiles } from '@/lib/panel/intake';
 import { singleCfg, templateOf } from '@/lib/single-track';
 import type { QueueEdit } from '@/lib/studio/queue-edit';
@@ -96,7 +96,8 @@ export function QueueCard({ it, prev, next, open, onOpen }: { it: ViewItem; prev
 
   const p = presetIn(data, it.presetId);
   const sc = singleCfg(data.settings);
-  const status = statusLabel(it.status);
+  // A done video Studio is still receiving, or whose upload was cut off, is not Done yet.
+  const status = it.status === 'done' && it.bgUpload ? bgLabel(it.bgUpload, liveState?.bg?.[it.id]) : statusLabel(it.status);
   const at = it.at;
   const bad = editable ? it.timeProblem : '';
   const pct = it.status === 'uploading' && liveState?.prog && liveState.prog.pct !== null ? Math.round(liveState.prog.pct * 100) : null;

@@ -3,6 +3,7 @@ import { PROTOCOL, sendMessage, type QueueState } from '../messages';
 import { isPanelTab } from '../panel-tab';
 import { beep, setTitleMark } from './page-notify';
 import { pageToast } from './page-toast';
+import { bgPcts } from './bg-uploads';
 import type { PageUi } from './page-ui';
 import { dropFiles } from './queue-files';
 import { queuePause } from './queue-pause';
@@ -34,7 +35,7 @@ export function createContentUi() {
     const p = queuePause();
     return p && !running ? { until: p.until, channel: p.channel, name: p.name } : null;
   };
-  const state = (): QueueState => ({ proto: PROTOCOL, running, stopping: running && stopReq, prog: uploadProg, wait: runWait(), paused: paused(), rev, channel: channelView() });
+  const state = (): QueueState => ({ proto: PROTOCOL, running, stopping: running && stopReq, prog: uploadProg, wait: runWait(), paused: paused(), rev, channel: channelView(), bg: bgPcts() });
   const broadcast = () => {
     const s = state();
     const sig = JSON.stringify(s);
@@ -54,8 +55,9 @@ export function createContentUi() {
       if (tornDown()) throw tornError();
       const a = abortedRun();
       if (a) throw a;
-      // A finished item's files are no longer needed (spec: File intake, step 5).
-      if (it.status === 'done' && !released.has(it.id)) {
+      // A finished item's files are no longer needed (spec: File intake, step 5): once Studio has
+      // the whole file, as a cut upload is resumed with it (lib/studio/bg-uploads.ts).
+      if (it.status === 'done' && !it.bgUpload && !released.has(it.id)) {
         released.add(it.id);
         dropFiles([{ id: it.id, src: it.src }, ...(it.thumb ? [it.thumb] : [])]);
       }

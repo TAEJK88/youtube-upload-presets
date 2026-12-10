@@ -25,12 +25,17 @@ import { setPageUi } from '@/lib/studio/page-ui';
 import { installQuickActions } from '@/lib/studio/quick-actions';
 import { installDraftApply } from '@/lib/studio/draft-select';
 import { rescheduleApply, rescheduleList } from '@/lib/studio/reschedule';
-import { setBridge } from '@/lib/studio/queue-files';
+import { getQueueFile, setBridge } from '@/lib/studio/queue-files';
+import { uploadDialogOpen, waitFor } from '@/lib/studio/automation';
+import { createBgWatch } from '@/lib/studio/bg-uploads';
 import { installShortcuts } from '@/lib/studio/shortcuts';
 import { followStoredChanges, handleQueueAdd, handleQueueEdit, handleQueueRelink } from '@/lib/studio/queue-edit';
 import { clearAll, removeItem, resumeDrafts, retryItem, stopQueue } from '@/lib/studio/queue-ops';
 import { createPauseWatch } from '@/lib/studio/queue-pause';
-import { abortRun, currentItemId, installIntercept, isStartBinding, queue, requestStop, running, setCfgReader, setOtherTabRuns, setRunnerLock, startSummary } from '@/lib/studio/queue-runner';
+import {
+  abortedRun, abortRun, Claims, currentItemId, installIntercept, isStartBinding, otherTabRunning, queue, requestStop, running, setCfgReader, setOtherTabRuns,
+  sentFiles, setRunnerLock, startSummary, tornDown, uploadOf,
+} from '@/lib/studio/queue-runner';
 import { flushQueue, installUnloadGuard, queueChannel } from '@/lib/studio/queue-store';
 import { adoptQueueChannel, createLockFollower, elsewhere, mayEdit, resumeQueue, watchLockLifecycle, watchRunLifecycle } from '@/lib/studio/queue-sync';
 import { queueView } from '@/lib/studio/queue-view';
@@ -263,6 +268,26 @@ export default defineContentScript({
       resume: () => resumeFromPause(ui).finally(elsewhere),
       toast: (m) => ui.toast(m),
     });
+    // Saved videos whose files Studio is still receiving: their cards follow the upload, and one cut
+    // off (a reload, 2026-12-10) is resumed from the Content list with its kept file (bg-uploads.ts).
+    // Not in a tab that mirrors another's run, nor beside a run, an open dialog or the userscript;
+    // a file is handed only from the tab in view (two tabs on Content would both see the row).
+    const bgWatch = createBgWatch({
+      doc: document,
+      items: () => queue,
+      canWrite: () => !otherTabRunning() && !tornDown() && !abortedRun(),
+      canResume: () => !running && !uploadDialogOpen() && !userscriptHere() && document.visibilityState === 'visible',
+      changed: (it) => ui.item(it),
+      getFile: (it) => getQueueFile(it.id, it.src),
+      path: () => location.pathname,
+      back: () => history.back(),
+      titleOf: (it) => (it.videoId && uploadOf(it.videoId)?.title) || '',
+      sentHere: (id) => sentFiles.has(id),
+      markSent: (id) => void sentFiles.add(id),
+      videoStates: (ids) => Claims?.videoStates?.(ids) ?? Promise.resolve(null),
+      toast: (m) => ui.toast(m),
+      waitFor: (fn, ms) => waitFor(fn, ms),
+    });
     ctx.setInterval(() => {
       lockFollower.tick();
       watchUserscript();
@@ -288,6 +313,7 @@ export default defineContentScript({
       } catch (e) {
         console.error('[ytup] pause watch', e);
       }
+      void bgWatch.tick().catch((e) => console.error('[ytup] bg uploads', e)); // async: it catches its own
       // Its own try too: a failing tick must not freeze the FAB, nor the FAB the tick. Said on
       // the page with the progress half, once for both (renderActivity() was in that half, 6375).
       try {

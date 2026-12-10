@@ -1,6 +1,7 @@
 import { IMG_EXT, TXT_EXT, VIDEO_EXT } from './constants';
 import { L, locale } from './i18n';
 import { pad } from './template';
+import type { BgUpload } from './studio/bg-uploads';
 import type { FileMeta, ItemStatus } from './studio/queue-runner';
 
 // The queue's pure helpers the side panel uses too. They are ported here a second time,
@@ -40,5 +41,13 @@ export const statusLabel = (s: ItemStatus): { text: string; tone: string } => {
   const [text, tone] = STATUS()[s] as [string, string];
   return { text, tone };
 };
+
+// A saved video Studio is still receiving, or whose upload was cut off (lib/studio/bg-uploads.ts):
+// not "Done" (2026-12-10: six cards said Done, a reload cut their uploads). A cut one resumes from
+// Studio's Content list, where its row asks for the file.
+export const bgLabel = (bg: BgUpload, pct?: number): { text: string; tone: string } =>
+  bg === 'going'
+    ? { text: L('กำลังอัปโหลดใน Studio', 'Uploading in Studio') + (pct === undefined ? '' : ` ${pct}%`), tone: 'info' }
+    : { text: L('การอัปโหลดถูกตัด — เปิดหน้า Content ใน Studio เพื่ออัปต่อ', 'Upload cut off — open Content in Studio to resume'), tone: 'warn' };
 
 export { fmtWhen, isImg, isTxt, isVideo, readText, toLocalInput };

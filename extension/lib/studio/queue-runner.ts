@@ -8,6 +8,7 @@ import { BATCH_MAX, wholeIn } from '../settings';
 import { isSingleItem, singleCfg, singleMeta, type UploadMeta } from '../single-track';
 import { makeTitle, pad, renderDesc, renderDescFull, renderTags } from '../template';
 import { detailsOpen, fillDetails, getDialog, getTitleBox, isVisible, sleep, uploadDialogOpen, waitFor } from './automation';
+import { goingHere, type BgUpload, type VideoState } from './bg-uploads';
 import { buildVars, chanLabel, channelProblem, getChannel, refreshCfg } from './channel';
 import { closeUploadDialog, DRAFT_RETRIES, DRAFT_RETRY_PAUSE_MS, hiddenTabNote, openDraft, sayRetry } from './draft-retry';
 import { ui } from './page-ui';
@@ -68,6 +69,10 @@ export interface QueueItem {
   videoId?: string;
   single?: boolean; // the card's Single track switch; absent = decided by length (lib/single-track.ts)
   templateId?: string; // a single track's description template; absent = the default one
+  // A done video whose file Studio is still receiving ('going') or whose upload was cut off ('cut');
+  // absent = Studio has the whole file, or nothing is known (lib/studio/bg-uploads.ts).
+  bgUpload?: BgUpload;
+  bgResumedAt?: number; // when a tab last handed a cut upload its file again (bg-uploads.ts)
 }
 
 // A draft ticked in Studio's Content list (lib/studio/draft-select.ts): its video id, its title
@@ -77,7 +82,10 @@ export interface DraftRow { videoId: string; title: string; duration: number }
 // Scheduled videos already on the channel come from the copyright module's youtubei
 // calls (Phase 4). Until it sets these hooks the queue only avoids its own items — what
 // the userscript did when that module was missing.
-export interface ClaimsHooks { listScheduled?: () => Promise<{ videoId: string; at: number }[] | null> }
+export interface ClaimsHooks {
+  listScheduled?: () => Promise<{ videoId: string; at: number }[] | null>;
+  videoStates?: (ids: string[]) => Promise<VideoState[] | null>; // lib/studio/bg-uploads.ts V5
+}
 export let Claims: ClaimsHooks | null = null;
 export const setClaims = (c: ClaimsHooks | null) => { Claims = c; };
 
@@ -432,6 +440,10 @@ function setItem(it: QueueItem, status: ItemStatus, msg = '') {
   ui.run();
 }
 
+// The items whose file this page handed to Studio: only for those does this page's upload monitor
+// speak (lib/studio/bg-uploads.ts). A reload starts it empty, as it does Studio's uploads.
+export const sentFiles = new Set<string>();
+
 async function uploadOne(it: QueueItem): Promise<void> {
   const p = presetById(it.presetId);
   const single = itemSingle(it);
@@ -496,6 +508,8 @@ async function uploadOne(it: QueueItem): Promise<void> {
   }
   const visText = publishAt ? L(`⏰ ปล่อย ${fmtWhen(publishAt)}`, `⏰ Releases ${fmtWhen(publishAt)}`) : visLabels()[vis];
 
+  // What the dialog said about the file when Save was pressed; '' = not read (the user saved).
+  let atClick = '';
   if (settings.autoSave) {
     await holdBatchSave(it);
     setItem(it, 'uploading', L('กำลังบันทึก…', 'Saving…'));
@@ -510,6 +524,7 @@ async function uploadOne(it: QueueItem): Promise<void> {
     if (!done) throw new Error(L('กดปุ่ม Save ไม่ได้ (ปุ่มยังกดไม่ได้ — อาจยังมีขั้นที่ต้องตอบ)', 'Could not click Save (button still disabled — a step may still need an answer)'));
     it.draftId = it.draftId || dialogVideoId();
     setItem(it, 'uploading', L('กด Save แล้ว รอหน้าต่างปิด…', 'Clicked Save, waiting for the dialog to close…'));
+    atClick = uploadProgressText();
     done.click();
     // หลังกด Save/Schedule อาจมีป๊อปอัปแจ้งเตือน เช่น "We're still checking your content" (ปุ่ม Got it) -> กดรับทราบให้
     const closedOk = () => { ackNoticeDialogs(); return !uploadDialogOpen(); };
@@ -543,6 +558,14 @@ async function uploadOne(it: QueueItem): Promise<void> {
   const videoId = it.draftId || '';
   logUpload({ videoId, title, file: it.file.name, size: it.file.size, txt: vars.txt, description, publishAt, visibility: publishAt ? 'SCHEDULED' : vis });
   it.videoId = videoId;
+  // Saved, but Studio may still be receiving the file in this page (lib/studio/bg-uploads.ts):
+  // unknown counts as still going, and the watch there finds out. Without the video's id nothing
+  // could follow it, so it is plain done, as before.
+  if (file && videoId && (!atClick || saysUploading(atClick))) {
+    it.bgUpload = 'going';
+    it.bgResumedAt = undefined;
+    sentFiles.add(it.id);
+  }
   setItem(it, 'done', `${title} · ${visText}${note}`);
   ui.schedule();
 }
@@ -638,11 +661,12 @@ async function runQueue() {
     if (limitPause) return announcePause(ok);
     const errN = queue.filter((i) => i.status === 'error').length;
     const left = queue.filter((i) => i.status === 'pending').length;
-    const msg = stopReq ? L(`หยุดคิวแล้ว (สำเร็จ ${ok} คลิป)`, `Queue stopped (${ok} video(s) done)`) : L(`คิวเสร็จแล้ว สำเร็จ ${ok} คลิป ✅`, `Queue finished: ${ok} video(s) done ✅`);
+    const going = stillHere();
+    const msg = (stopReq ? L(`หยุดคิวแล้ว (สำเร็จ ${ok} คลิป)`, `Queue stopped (${ok} video(s) done)`) : L(`คิวเสร็จแล้ว สำเร็จ ${ok} คลิป ✅`, `Queue finished: ${ok} video(s) done ✅`)) + going;
     ui.toast(msg);
     const clean = !errN && !left;
     ui.notifyDone(clean ? L('อัปโหลดเสร็จแล้ว ✅', 'Upload finished ✅') : L('คิวหยุด — มีคลิปต้องดู ⚠️', 'Queue stopped — needs attention ⚠️'),
-      `${chanLabel(getChannel())} · ` + L(`สำเร็จ ${ok}`, `${ok} done`) + (errN ? L(` · ผิดพลาด ${errN}`, ` · ${errN} error(s)`) : '') + (left ? L(` · ค้าง ${left}`, ` · ${left} left`) : ''), clean);
+      `${chanLabel(getChannel())} · ` + L(`สำเร็จ ${ok}`, `${ok} done`) + (errN ? L(` · ผิดพลาด ${errN}`, ` · ${errN} error(s)`) : '') + (left ? L(` · ค้าง ${left}`, ` · ${left} left`) : '') + going, clean);
     ui.setTitleMark(document.hasFocus() ? '' : clean ? '✅' : '⚠️');
   }
 }
@@ -755,10 +779,17 @@ async function uploadOrResume(it: QueueItem): Promise<void> {
     }
   }
 }
+// The queue's uploads this tab still sends after their dialogs closed (lib/studio/bg-uploads.ts):
+// a reload or a closed tab cuts them off, and a dialog that won't close invites a reload
+// (2026-12-10: that reload cut six of them, their cards all saying Done).
+function stillHere(): string {
+  const n = goingHere(document, queue);
+  return n ? L(` · อีก ${n} คลิปยังอัปโหลดอยู่ในแท็บนี้ — อย่าปิดหรือโหลดแท็บนี้ใหม่จนกว่าจะเสร็จ`, ` · ${n} still uploading in this tab — don't close or reload it until they finish`) : '';
+}
 // The dialog of a failed video would not close: every later video would fail on it ("an upload
 // dialog is still open"), so the run ends here and the rest keep waiting.
 function dialogStuck(it: QueueItem): void {
-  const why = L('ปิดหน้าต่างอัปโหลดของ Studio ไม่ได้ — คิวหยุดที่คลิปนี้ ปิดหน้าต่างนั้นเอง แล้วกดเริ่มใหม่', "Studio's upload dialog could not be closed — the queue stopped at this video. Close that dialog yourself, then start again") + hiddenTabNote();
+  const why = L('ปิดหน้าต่างอัปโหลดของ Studio ไม่ได้ — คิวหยุดที่คลิปนี้ ปิดหน้าต่างนั้นเอง แล้วกดเริ่มใหม่', "Studio's upload dialog could not be closed — the queue stopped at this video. Close that dialog yourself, then start again") + hiddenTabNote() + stillHere();
   setItem(it, 'error', `${it.msg} · ${why}`);
   ui.toast(L('⛔ หยุดคิว: ', '⛔ Queue stopped: ') + why);
 }
