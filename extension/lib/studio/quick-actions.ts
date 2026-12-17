@@ -164,6 +164,19 @@ function qaHost(bar: HTMLElement): HTMLElement {
   return host;
 }
 
+// Studio's "Titles and thumbnails" box (Dec 2026) sets the thumbnail and the title side by
+// side in a flex row. A bar placed in that row took the title's width and left it a few
+// pixels wide, so the bar goes after the outermost such row, on a line of its own.
+const inRow = (el: Element) => {
+  const cs = getComputedStyle(el);
+  return /flex/.test(cs.display) && !/column/.test(cs.flexDirection);
+};
+function barSpot(field: Element, host: Element): Element {
+  let at = field;
+  while (at.parentElement && at.parentElement !== host && inRow(at.parentElement)) at = at.parentElement;
+  return at;
+}
+
 // Returns a disposer: stops placing bars and removes the ones already on the page (their
 // buttons belong to this script instance).
 export function installQuickActions(): () => void {
@@ -179,7 +192,8 @@ const poll = setInterval(() => {
   // คลิปใหม่ / หน้าใหม่: ล้าง .txt ที่ใส่ไว้กับคลิปก่อน
   const key = onEditPage() ? location.pathname : 'dlg:' + (session ? session.originalName : '');
   if (key !== qa.key) { qa.key = key; qa.txt = ''; qa.txtName = ''; }
-  if (!tEl.nextElementSibling?.classList.contains('ytp-qa')) tEl.after(qaHost(qaTitleBar(host as HTMLElement)));
+  const tAt = barSpot(tEl, host as HTMLElement);
+  if (!tAt.nextElementSibling?.classList.contains('ytp-qa')) tAt.after(qaHost(qaTitleBar(host as HTMLElement)));
   if (dEl && !dEl.nextElementSibling?.classList.contains('ytp-qa')) dEl.after(qaHost(qaDescBar(host as HTMLElement)));
 }, 1000);
   return () => {
