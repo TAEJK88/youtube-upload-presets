@@ -312,4 +312,10 @@ describe('Rename reads the channel (rename:list)', () => {
     setYoutubei(vi.fn(async () => ({ videos: [] })));
     expect(await titleOf('v1')).toBe(null);
   });
+
+  it('an unexpected shape of the unchecked fields reads as 0 views, never a failed list', async () => {
+    setYoutubei(async (path: string, body: Record<string, unknown>) => checkAnswer(path, { videos: [{ videoId: 'v1', title: 'A', metrics: { viewCount: { value: 5 } }, timePublishedSeconds: { seconds: 1 } }] }) as never);
+    vi.useRealTimers();
+    expect(await listForRename()).toMatchObject([{ videoId: 'v1', views: 0, at: 0 }]);
+  });
 });

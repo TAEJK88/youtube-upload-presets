@@ -60,10 +60,8 @@ const CHECKS: Record<string, (a: Obj) => void> = {
       optStr(o.description, `${at}.description`);
       optStr(o.privacy, `${at}.privacy`);
       optNum(o.lengthSeconds, `${at}.lengthSeconds`);
-      optNum(o.timePublishedSeconds, `${at}.timePublishedSeconds`);
-      optNum(optObj(o.metrics, `${at}.metrics`).viewCount, `${at}.metrics`);
-      optStr(o.status, `${at}.status`);
-      optStr(o.draftStatus, `${at}.draftStatus`);
+      // Rename's metrics, timePublishedSeconds, status and draftStatus are not checked: their shape is
+      // UNVERIFIED, nothing stores or indexes by them, and toRenameRow reads anything odd as 0 / absent.
       const cs = optObj(o.copyrightSummary, `${at}.copyrightSummary`);
       optNum(cs.activeThirdPartyClaimsCount, `${at}.copyrightSummary`);
       const ar = optObj(o.allRestrictions, `${at}.allRestrictions`);

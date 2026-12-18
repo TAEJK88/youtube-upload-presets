@@ -19,19 +19,23 @@ export async function renameList(): Promise<RenameList> {
 }
 
 type Item = { videoId: string; from: string; to: string };
-const okTitle = (t: string) => !!t.trim() && t.length <= TITLE_MAX && !/[<>{}]/.test(t);
-const isItem = (x: unknown): x is Item => {
+// Studio keeps a title with its spaces tidied; the run compares with what Studio keeps.
+const tidy = (t: string) => t.replace(/\s+/g, ' ').trim();
+// A new title never holds pattern syntax ({ }); an old one given back by Restore may.
+const okTitle = (t: string, restore: boolean) => !!tidy(t) && tidy(t).length <= TITLE_MAX && !/[<>]/.test(t) && (restore || !/[{}]/.test(t));
+const isItem = (restore: boolean) => (x: unknown): x is Item => {
   const v = x as Item;
-  return !!v && typeof v === 'object' && typeof v.videoId === 'string' && !!v.videoId && typeof v.from === 'string' && typeof v.to === 'string' && okTitle(v.to);
+  return !!v && typeof v === 'object' && typeof v.videoId === 'string' && !!v.videoId && typeof v.from === 'string' && typeof v.to === 'string' && okTitle(v.to, restore);
 };
 
 export async function renameApply(d: unknown): Promise<RenameResult> {
   const v = d as { items?: unknown; restore?: unknown } | null;
   const items = v && typeof v === 'object' && Array.isArray(v.items) ? v.items : [];
-  if (!items.length || items.length > MAX_ITEMS || !items.every(isItem) || new Set(items.map((x) => x.videoId)).size !== items.length) {
+  const restore = !!v && v.restore === true;
+  if (!items.length || items.length > MAX_ITEMS || !items.every(isItem(restore)) || new Set(items.map((x) => x.videoId)).size !== items.length) {
     return { error: malformed() };
   }
-  const list = items.map(({ videoId, from, to }) => ({ videoId, from, to }));
-  const refused = await startRenameRun(list, v!.restore === true);
+  const list = items.map(({ videoId, from, to }) => ({ videoId, from, to: tidy(to) }));
+  const refused = await startRenameRun(list, restore);
   return refused ? { error: refused } : { started: list.length };
 }

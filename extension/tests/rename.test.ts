@@ -58,4 +58,14 @@ describe('rename:apply', () => {
     expect(await renameApply(d)).toEqual({ error: 'Malformed rename request' });
     expect(start).not.toHaveBeenCalled();
   });
+
+  it('a restore may give back an old title holding { or }', async () => {
+    const back = { videoId: 'aaaaaaaaaaa', from: 'New A', to: 'Old {Type Beat}' };
+    expect(await renameApply({ items: [back], restore: true })).toEqual({ started: 1 });
+    expect(start).toHaveBeenCalledWith([back], true);
+  });
+  it('spaces in a new title are tidied the way Studio keeps them', async () => {
+    await renameApply({ items: [{ ...it1, to: '  New   A ' }] });
+    expect(start).toHaveBeenCalledWith([{ ...it1, to: 'New A' }], false);
+  });
 });
