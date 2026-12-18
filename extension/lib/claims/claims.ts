@@ -6,6 +6,7 @@ import { cachedCfg, chanLabel, getChannel } from '../studio/channel';
 import { clickByText, clickIn, shownDialog, sleep as sleepFor, waitFor as waitUntil } from '../studio/automation';
 import { inviteCollaborators } from '../studio/collab';
 import { otherTabRunning, queue, refreshChanSched, running, scheduleProblem, uploadOf } from '../studio/queue-runner';
+import { renameOnEditPage } from '../studio/rename-page';
 import { scheduleOnEditPage, unsavedChanges } from '../studio/reschedule-page';
 import { SEL } from '../studio/sel';
 import { load as loadState, settings } from '../studio/state';
@@ -17,7 +18,7 @@ import { tracklistAt } from '../tracklist';
 import { claimInfo, DEFAULTS, privacyOf, short, songNorm } from './core';
 import { count, load, save, write } from './store';
 import type {
-  AdsRow, AdsScan, Autopilot, ClaimRow, ClaimScan, ClaimsCfg, ClaimsCounts, ClaimsState, ClaimsStatus, ClaimsView, FollowUp, ResultEntry, Run, RunItem, Songs,
+  AdsRow, AdsScan, Autopilot, ClaimRow, ClaimScan, ClaimsCfg, ClaimsCounts, ClaimsState, ClaimsStatus, ClaimsView, FollowUp, RenameHistory, ResultEntry, Run, RunItem, Songs,
 } from './types';
 import { yti } from './youtubei';
 
@@ -192,7 +193,7 @@ async function claimLock(): Promise<boolean> {
 }
 // …or, while the Tampermonkey userscript is in the page, that the wait is for it (Phase 5 call 7).
 const lockWait = () => (userscriptHere() ? `⏸ ${USERSCRIPT_HERE()}` : L('⏸ รอแท็บ Studio อื่นทำงานเสร็จก่อน (ต้องเปลี่ยนหน้า)', '⏸ Waiting for another Studio tab to finish (page change needed)'));
-const runActive = () => [getRun(), getAdsRun(), getCollabRun(), getReschedRun()].some((r) => !!(r && r.active));
+const runActive = () => [getRun(), getAdsRun(), getCollabRun(), getReschedRun(), getRenameRun()].some((r) => !!(r && r.active));
 const holdsRun = () => lockMine && runActive();
 // After each tick: let the job go once no run needs this tab any more, and also while its run
 // can only wait for the upload queue. The lock is one for all Studio tabs: held by a waiting run
@@ -206,11 +207,11 @@ const UNKNOWN_HOLD_MS = 30_000;
 let unknownSince = 0;
 function settleLock(): void {
   if (!lockMine) return recheckLock();
-  if (trimBusy || adsBusy || collabBusy || reschedBusy || trimStarting) return;
+  if (trimBusy || adsBusy || collabBusy || reschedBusy || renameBusy || trimStarting) return;
   if (currentChannel() !== 'unknown') unknownSince = 0;
   else if (Date.now() - (unknownSince ||= Date.now()) < UNKNOWN_HOLD_MS) return;
-  // Reschedule alone goes by a running upload only (videos waiting in the list don't count, 11b).
-  const onlyResched = !!getReschedRun()?.active && ![getRun(), getAdsRun(), getCollabRun()].some((r) => r && r.active);
+  // Reschedule and Rename alone go by a running upload only (videos waiting in the list don't count, 11b).
+  const onlyResched = (!!getReschedRun()?.active || !!getRenameRun()?.active) && ![getRun(), getAdsRun(), getCollabRun()].some((r) => r && r.active);
   if (runActive() && !(onlyResched ? uploadRunning() : uploadBusy())) return;
   lockMine = false;
   lockUnsure = true;
@@ -220,7 +221,7 @@ function settleLock(): void {
 // both cases the background may hold the job for this tab while the tab thinks it doesn't, until
 // the tab closes. So the tab asks once more at an idle tick; a "yes" is let go by the next one.
 function recheckLock(): void {
-  if (!lockUnsure || trimBusy || adsBusy || collabBusy || reschedBusy) return;
+  if (!lockUnsure || trimBusy || adsBusy || collabBusy || reschedBusy || renameBusy) return;
   lockUnsure = false;
   void lockApi.holds().then((held) => { if (held) lockMine = true; }, () => { lockUnsure = true; });
 }
@@ -263,7 +264,7 @@ export function installBackGuard(reload: () => void = () => location.reload()): 
   // (`left` kept would end every later wait of this module in nothing: a scan stuck for good).
   const back = (e: PageTransitionEvent) => {
     if (!e.persisted) return;
-    if (lockMine || trimBusy || adsBusy || collabBusy || reschedBusy || approving || scanning || adsScanning || collabScanning || apBusy || fuBusy) reload();
+    if (lockMine || trimBusy || adsBusy || collabBusy || reschedBusy || renameBusy || approving || scanning || adsScanning || collabScanning || apBusy || fuBusy) reload();
     else left = false;
   };
   window.addEventListener('pagehide', hide);
@@ -400,10 +401,6 @@ const switchToChannel: typeof switcher = (t, next) => {
     const v = (j.videos || []).find((x: any) => x.videoId === videoId);
     return v && typeof v.title === 'string' ? v.title : null;
   }
-  // Rename's run (Task 5 of the plan fills it in).
-  async function startRenameRun(_items: { videoId: string; from: string; to: string }[], _restore = false): Promise<string> {
-    return L('การเปลี่ยนชื่อยังไม่พร้อม', 'Rename is not ready yet');
-  }
   async function scanClaims({ show = true }: { show?: boolean } = {}): Promise<ClaimRow[] | null> {
     if (scanning) return null;
     if (!ycfg('INNERTUBE_CONTEXT')) { log(L('Studio ยังโหลดไม่เสร็จ ลองใหม่ในอีกไม่กี่วินาที', 'Studio hasn\'t finished loading — try again in a few seconds'), 'warn'); return null; }
@@ -520,11 +517,12 @@ const switchToChannel: typeof switcher = (t, next) => {
     }
   }
   function otherJobBusy(except: string) {
-    const tr = getRun(), ar = getAdsRun(), cr = getCollabRun(), rr = getReschedRun();
+    const tr = getRun(), ar = getAdsRun(), cr = getCollabRun(), rr = getReschedRun(), nr = getRenameRun();
     return (except !== 'trim' && (trimBusy || !!(tr && tr.active))) ||
       (except !== 'ads' && (adsBusy || !!(ar && ar.active))) ||
       (except !== 'collab' && (collabBusy || !!(cr && cr.active))) ||
-      (except !== 'reschedule' && (reschedBusy || !!(rr && rr.active)));
+      (except !== 'reschedule' && (reschedBusy || !!(rr && rr.active))) ||
+      (except !== 'rename' && (renameBusy || !!(nr && nr.active)));
   }
   function startAdsRun(rows: { videoId: string; video: string }[]) {
     if (otherJobBusy('ads')) { log(L('ยังมีงานตัดลิขสิทธิ์/Collab อยู่ — รอให้เสร็จหรือกดหยุดก่อนแล้วค่อยเปิดโฆษณา', 'A trim/Collab job is still running — wait for it or press Stop before turning on ads'), 'warn'); return; }
@@ -859,6 +857,92 @@ const switchToChannel: typeof switcher = (t, next) => {
     setReschedStage(-1, L('คลิปถัดไปในไม่กี่วินาที…', 'Next video in a few seconds…'));
     await sleep(3000);
     reschedBusy = false;
+  }
+
+  // Rename (Tools tab): each ticked video's new title typed into its edit page's title box and
+  // saved (rename-page.ts), one video at a time like Reschedule, whose rules it follows: the same
+  // lock, refused while an upload runs, never navigating away from an unsaved change.
+  const RENAME_STEPS = () => [L('เปิดคลิป', 'Open video'), L('ใส่ชื่อ', 'Set title'), 'Save', L('ตรวจผล', 'Verify')];
+  let renameBusy = false;
+  let renameStage = { idx: -1, detail: '' };
+  const setRenameStage = (idx: number, detail = '') => { renameStage = { idx, detail }; renderStatus(); };
+  const getRenameRun = (): Run | null => chGet('renameRun', null);
+  async function startRenameRun(items: { videoId: string; from: string; to: string }[], restore = false): Promise<string> {
+    if (otherJobBusy('rename')) return L('ยังมีงานอื่นทำอยู่ — รอให้เสร็จหรือกดหยุดก่อน', 'Another job is still running — wait for it or press Stop first');
+    if (uploadRunning()) return UPLOAD_RUNNING();
+    if (!(await claimLock())) return TAB_BUSY();
+    isWorker(true);
+    chSet('renameRun', { active: true, restore, items: items.map((i) => ({ videoId: i.videoId, video: i.from, state: 'pending', msg: '', from: i.from, to: i.to })), started: new Date().toISOString() });
+    log(restore ? L(`↩️ กำลังคืนชื่อเดิม ${items.length} คลิป`, `↩️ Restoring ${items.length} old titles`) : L(`✏️ กำลังเปลี่ยนชื่อ ${items.length} คลิป`, `✏️ Renaming ${items.length} videos`), 'ok');
+    void renameStep();
+    return '';
+  }
+  function stopRenameRun(reason = L('เปลี่ยนชื่อเสร็จ', 'Rename finished')) {
+    const run = getRenameRun();
+    if (!run || !run.active) return;
+    chMerge('renameRun', { active: false });
+    renameStage = { idx: -1, detail: '' };
+    const n = (st: string) => run.items.filter((i) => i.state === st).length;
+    const summary = [L(`เปลี่ยนแล้ว ${n('renamed')}`, `Renamed ${n('renamed')}`), n('skipped') ? L(`ข้าม ${n('skipped')}`, `Skipped ${n('skipped')}`) : '',
+      n('failed') ? L(`ไม่สำเร็จ ${n('failed')}`, `Failed ${n('failed')}`) : '', n('pending') ? L(`ยังไม่ได้ทำ ${n('pending')}`, `Not done ${n('pending')}`) : ''].filter(Boolean).join(' · ');
+    log(`${reason}: ${summary}`, 'ok');
+    flash(reason, summary, n('failed') ? 'err' : 'ok', 15000);
+  }
+  function setRenameResult(item: RunItem, state: 'renamed' | 'skipped' | 'failed', msg = '') {
+    chRunItem('renameRun', 'videoId', item.videoId, state, msg);
+    chMerge('renameRun', { lastAt: new Date().toISOString() });
+    log(`${state === 'renamed' ? '✏️' : state === 'skipped' ? '⏭' : '❌'} ${item.video}${msg ? ': ' + msg : ''}`, state === 'failed' ? 'err' : 'ok');
+  }
+  // The history keeps the title from before the first rename, so Restore goes all the way back.
+  function recordRename(item: RunItem, restore: boolean) {
+    if (restore) return void chMerge('renameHistory', { [item.videoId]: null });
+    const prev = chGet<RenameHistory>('renameHistory', {})[item.videoId];
+    chMerge('renameHistory', { [item.videoId]: { from: prev && prev.to === item.from ? prev.from : item.from!, to: item.to!, at: new Date().toISOString() } });
+  }
+  async function renameStep() {
+    const run = getRenameRun();
+    if (!run || !run.active || renameBusy) return;
+    const item = run.items.find((i) => i.state === 'pending' && !isSettled(run, i));
+    if (!item) return stopRenameRun();
+    if (Date.now() - new Date(run.lastAt || run.started).getTime() > RUN_MAX_AGE) return stopRenameRun(L('การเปลี่ยนชื่อนี้ค้างมาจากรอบก่อน — เริ่มใหม่ถ้ายังต้องการ', 'This rename was left from an earlier session — start it again if you still want it'));
+    renameBusy = true;
+    if (!(await claimLock())) { renameBusy = false; return stopRenameRun(TAB_BUSY()); }
+    if (!(getRenameRun() || {} as Partial<Run>).active) { renameBusy = false; return; }
+    try {
+      if (!location.pathname.startsWith(`/video/${item.videoId}/edit`)) {
+        if (uploadRunning()) { renameBusy = false; return stopRenameRun(UPLOAD_RUNNING()); }
+        setRenameStage(0, L('กำลังเปิดหน้ารายละเอียดของคลิป…', 'Opening the video details page…'));
+        location.href = `/video/${item.videoId}/edit`;
+        setTimeout(() => { renameBusy = false; }, 15000); // a page change that did not happen (Stay on "Leave site?") can be tried again
+        return;
+      }
+      const r = await renameOnEditPage(item.from!, item.to!, setRenameStage, () => !!getRenameRun()?.active);
+      if (r.dirty) {
+        // Never navigate on from unsaved changes: "Leave site?" would hold the next page, and the change is half made.
+        const why = L(`${item.video} มีการแก้ไขที่ยังไม่บันทึกใน Studio — ตรวจที่นั่น`, `${item.video} has unsaved changes in Studio, check it there`);
+        setRenameResult(item, 'failed', r.error ? `${r.error} — ${why}` : why);
+        if (getRenameRun()?.active) stopRenameRun(why);
+        else log(why, 'err');
+        renameBusy = false;
+        return;
+      }
+      if (r.skipped) { setRenameResult(item, 'skipped', r.skipped); return await renameNext(); }
+      if (r.already) { recordRename(item, !!run.restore); setRenameResult(item, 'renamed', L('ชื่อนี้อยู่แล้ว', 'Already has this title')); return await renameNext(); }
+      if (!getRenameRun()?.active) { renameBusy = false; return; } // stopped: the video stays not done
+      if (r.error) throw new Error(r.error);
+      setRenameStage(3, L('ตรวจกับ YouTube ว่าชื่อเปลี่ยนแล้ว…', 'Checking with YouTube that the title changed…'));
+      if ((await titleOf(item.videoId).catch(() => null)) !== item.to) throw new Error(L('บันทึกแล้ว แต่ Studio ยังไม่แสดงชื่อใหม่', "Saved, but Studio doesn't show the new title"));
+      recordRename(item, !!run.restore);
+      setRenameResult(item, 'renamed');
+    } catch (e: any) {
+      setRenameResult(item, 'failed', e.message);
+    }
+    await renameNext();
+  }
+  async function renameNext() {
+    setRenameStage(-1, L('คลิปถัดไปในไม่กี่วินาที…', 'Next video in a few seconds…'));
+    await sleep(3000);
+    renameBusy = false;
   }
   const TRIM_LABEL = (): Record<string, string> => ({
     pending: L('⏳ รอ', '⏳ Pending'), saved: L('✅ ตัดแล้ว', '✅ Trimmed'), gone: L('✅ claim หายไปแล้ว', '✅ Claim gone'), failed: L('❌ ไม่สำเร็จ', '❌ Failed'),
@@ -1287,6 +1371,15 @@ const switchToChannel: typeof switcher = (t, next) => {
         detail: cur ? cur.video : L('กำลังจบ…', 'Finishing…'), progress: crun.items.length ? fin / crun.items.length : 0,
         steps: COLLAB_STEPS(), stepIdx: workerHere ? collabStage.idx : -1, stepDetail: workerHere ? collabStage.detail : L('↪ ทำงานอยู่ในแท็บ Studio อื่น', '↪ Running in another Studio tab') };
     }
+    const nrun = getRenameRun();
+    if (nrun && nrun.active) {
+      const fin = nrun.items.filter((i) => i.state !== 'pending').length;
+      const cur = nrun.items.find((i) => i.state === 'pending');
+      const x = Math.min(fin + 1, nrun.items.length), n = nrun.items.length;
+      return { icon: '✏️', kind: 'busy', title: nrun.restore ? L(`กำลังคืนชื่อเดิม คลิป ${x} จาก ${n}`, `Restoring old titles: video ${x} of ${n}`) : L(`กำลังเปลี่ยนชื่อ คลิป ${x} จาก ${n}`, `Renaming: video ${x} of ${n}`),
+        detail: cur ? cur.video : L('กำลังจบ…', 'Finishing…'), progress: n ? fin / n : 0,
+        steps: RENAME_STEPS(), stepIdx: workerHere ? renameStage.idx : -1, stepDetail: workerHere ? renameStage.detail : L('↪ ทำงานอยู่ในแท็บ Studio อื่น', '↪ Running in another Studio tab') };
+    }
     const rrun = getReschedRun();
     if (rrun && rrun.active) {
       const fin = rrun.items.filter((i) => i.state !== 'pending').length;
@@ -1338,23 +1431,25 @@ const switchToChannel: typeof switcher = (t, next) => {
     const run = getRun();
     const running2 = !!(run && run.active);
     // แย่งสิทธิ์ทำงานเฉพาะตอนแท็บนี้กำลังทำงานที่เปลี่ยนหน้าอยู่ (การสแกนอ่านอย่างเดียว ไม่ต้องแย่งจากแท็บที่กำลังตัด)
-    const busy = trimBusy || apBusy || fuBusy || adsBusy || collabBusy || reschedBusy;
+    const busy = trimBusy || apBusy || fuBusy || adsBusy || collabBusy || reschedBusy || renameBusy;
     const ready = !!ycfg('INNERTUBE_CONTEXT') && isWorker(busy);
     workerHere = ready;
     const arun = getAdsRun();
     const crun = getCollabRun();
     const rrun = getReschedRun();
-    const adsRunning = !!(arun && arun.active) || !!(crun && crun.active) || !!(rrun && rrun.active);
+    const nrun = getRenameRun();
+    const adsRunning = !!(arun && arun.active) || !!(crun && crun.active) || !!(rrun && rrun.active) || !!(nrun && nrun.active);
     // งานที่ต้องเปลี่ยนหน้า (ตัด / เปิดโฆษณา / Collab) รอจนคิวอัปโหลดว่าง และไม่เปลี่ยนหน้าระหว่างที่แท็บนี้กำลังสแกน
     const canNavigate = !uploadBusy() && !scanning && !adsScanning && !collabScanning;
     // Reschedule goes by a running upload only (videos waiting in the list don't count), and never
     // waits for one to start again by itself later: it ends.
-    const reschedOnly = !!(rrun && rrun.active) && !(crun && crun.active);
-    if (reschedOnly && uploadRunning() && !reschedBusy) stopRescheduleRun(UPLOAD_RUNNING());
+    const reschedOnly = (!!(rrun && rrun.active) || !!(nrun && nrun.active)) && !(crun && crun.active);
+    if (reschedOnly && uploadRunning() && !reschedBusy && rrun && rrun.active) stopRescheduleRun(UPLOAD_RUNNING());
+    if (reschedOnly && uploadRunning() && !renameBusy && nrun && nrun.active) stopRenameRun(UPLOAD_RUNNING());
     const mayGo = reschedOnly ? !uploadRunning() && !scanning && !adsScanning && !collabScanning : canNavigate;
-    if (ready && mayGo && adsRunning && !running2 && !adsBusy && !collabBusy && !reschedBusy && !trimBusy && !trimStarting) {
+    if (ready && mayGo && adsRunning && !running2 && !adsBusy && !collabBusy && !reschedBusy && !renameBusy && !trimBusy && !trimStarting) {
       trimStarting = true;
-      setTimeout(() => { trimStarting = false; crun && crun.active ? collabStep() : rrun && rrun.active ? reschedStep() : adsStep(); }, 2500);
+      setTimeout(() => { trimStarting = false; crun && crun.active ? collabStep() : rrun && rrun.active ? reschedStep() : nrun && nrun.active ? renameStep() : adsStep(); }, 2500);
     }
     const ap = getAP();
     if (ready && canNavigate && !adsRunning && !adsScanning && ap.on && !running2 && !apBusy && !scanning && Date.now() >= (ap.next || 0)) apCycle();
@@ -1484,6 +1579,7 @@ export function stopAll(): void {
   stopAdsRun(L('คุณกดหยุด', 'You stopped it'));
   stopCollabRun(L('คุณกดหยุด', 'You stopped it'));
   stopRescheduleRun(L('คุณกดหยุด', 'You stopped it'));
+  stopRenameRun(L('คุณกดหยุด', 'You stopped it'));
   renderStatus();
 }
 // claims:autopilot — the background's alarm for a channel (D25): the tab on it ticks now.
@@ -1548,7 +1644,7 @@ export function claimsState(): ClaimsState {
     uploadBusy: uploadBusy(),
     status: computeStatus(),
     counts: getCounts(),
-    busyRun: active(getRun()) || active(getAdsRun()) || active(getCollabRun()) || active(getReschedRun()),
+    busyRun: active(getRun()) || active(getAdsRun()) || active(getCollabRun()) || active(getReschedRun()) || active(getRenameRun()),
     busyScan: scanning || adsScanning || collabScanning,
     waiting: fuCount(),
     workerHere,
@@ -1579,7 +1675,7 @@ export {
   scanning, scanProg, listVideos, listScheduled, listForRename, titleOf, startRenameRun, scanClaims, getSongs, adsScanning, scanAds, collabScanning, collabBusy, scanCollab,
   getRun, setRun, getAdsRun, setAdsRun, getCollabRun, setCollabRun, collabLinks, fuGet, fuSet, fuCount, fuBusy, fuNext,
   getAP, setAP, apBusy, trimStage, adsStage, collabStage, workerHere, setTrimStage, setAdsStage, setCollabStage, flash, dur,
-  computeStatus, log, startRescheduleRun, reschedStep, reschedStage,
+  computeStatus, log, startRescheduleRun, reschedStep, reschedStage, renameStep, stopRenameRun,
   visible, findText, isDisabled, otherJobBusy, startAdsRun, stopAdsRun, setAdsResult, adsIsOn, adsStep, adsOne, startCollabRun, stopCollabRun, chainAcceptInvites, setCollabResult,
   collabStep, setResult, startTrimRun, stopTrimRun, fuHas, fuAdd, fuOnResult, fuCheck, apPick, apCycle, installConfirmWatch, findConfirmDialog, deepAll, approveConfirm, trimStep, closeDialogs, pickRow, trimOne, tick,
 };
