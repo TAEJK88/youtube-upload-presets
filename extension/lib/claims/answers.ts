@@ -60,6 +60,10 @@ const CHECKS: Record<string, (a: Obj) => void> = {
       optStr(o.description, `${at}.description`);
       optStr(o.privacy, `${at}.privacy`);
       optNum(o.lengthSeconds, `${at}.lengthSeconds`);
+      optNum(o.timePublishedSeconds, `${at}.timePublishedSeconds`);
+      optNum(optObj(o.metrics, `${at}.metrics`).viewCount, `${at}.metrics`);
+      optStr(o.status, `${at}.status`);
+      optStr(o.draftStatus, `${at}.draftStatus`);
       const cs = optObj(o.copyrightSummary, `${at}.copyrightSummary`);
       optNum(cs.activeThirdPartyClaimsCount, `${at}.copyrightSummary`);
       const ar = optObj(o.allRestrictions, `${at}.allRestrictions`);
@@ -113,6 +117,7 @@ const CHECKS: Record<string, (a: Obj) => void> = {
       const at = `videos[${i}]`;
       const o = obj(v, at);
       videoId(o.videoId, `${at}.videoId`);
+      optStr(o.title, `${at}.title`);
       optStr(o.status, `${at}.status`);
       optStr(o.lengthSeconds, `${at}.lengthSeconds`);
       const am = optObj(optObj(o.monetization, `${at}.monetization`).adMonetization, `${at}.monetization`);

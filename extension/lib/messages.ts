@@ -3,6 +3,7 @@ import type { BackupImport } from './backup';
 import type { ClaimsOp } from './claims/ops';
 import type { ClaimsLogLine, ClaimsState, ClaimsView } from './claims/types';
 import type { PanelTab } from './panel-tab';
+import type { RenameEnv, RenameRow } from './rename-titles';
 import type { Job } from './runner-lock';
 import type { StorePatch } from './store-writer';
 import type { SwitchRequest } from './studio/channels';
@@ -40,6 +41,11 @@ export interface QueueState {
 export interface ScheduledVideo { videoId: string; title: string; at: number }
 export type RescheduleList = { videos: ScheduledVideo[] } | { error: string };
 export type RescheduleResult = { started: number } | { error: string };
+
+// Rename (Tools tab): the channel's uploads as rows, with the settings {year} and {producer} read
+// (`env`); Apply sends each ticked video's title as the panel showed it and the new one.
+export type RenameList = { rows: RenameRow[]; env: RenameEnv } | { error: string };
+export type RenameResult = { started: number } | { error: string };
 
 export interface QueueDoneNote { title: string; text: string; focused: boolean }
 
@@ -98,6 +104,9 @@ export type ProtocolMap = {
   // side panel → content: Reschedule; the tab reads afresh and starts the run
   'reschedule:list'(): RescheduleList;
   'reschedule:apply'(d: { items: { videoId: string; at: number; to: number }[] }): RescheduleResult;
+  // side panel → content: Rename; the tab reads the channel, and starts the run
+  'rename:list'(): RenameList;
+  'rename:apply'(d: { items: { videoId: string; from: string; to: string }[]; restore?: boolean }): RenameResult;
   // content → side panel (broadcast; nobody listens while the panel is closed)
   'queue:state'(s: QueueState): void;
   'queue:toast'(msg: string): void;

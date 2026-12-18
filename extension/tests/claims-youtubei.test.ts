@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkAnswer } from '../lib/claims/answers';
-import { listScheduled } from '../lib/claims/claims';
+import { listForRename, listScheduled, titleOf, toRenameRow } from '../lib/claims/claims';
 import { useMemoryClaims } from '../lib/claims/store';
 import { loadClaimsData, wireClaims } from '../lib/claims/wiring';
 import type { QueueState } from '../lib/messages';
@@ -282,5 +282,34 @@ describe('the Studio content script', () => {
     expect(await loadClaimsData(async () => { throw boom; })).toBe(false);
     expect(err).toHaveBeenCalledWith('[ytup] copyright data is off:', boom);
     expect(await loadClaimsData(async () => {})).toBe(true);
+  });
+});
+
+describe('Rename reads the channel (rename:list)', () => {
+  const desc = 'Tracklist\n00:00 Kehlani - Folded\n03:10 SZA ft. Drake - Song\n06:00 Kehlani - Other';
+  it('turns a video into a row: tracklist parts only, never the description', () => {
+    const r = toRenameRow({ videoId: 'v1', title: 'Old', description: desc, metrics: { viewCount: '1234' }, timePublishedSeconds: '1800000000' });
+    expect(r).toEqual({ videoId: 'v1', title: 'Old', views: 1234, at: 1800000000e3, artists: ['Kehlani', 'SZA', 'Drake'], track1: 'Kehlani - Folded', trackcount: '3' });
+    expect(JSON.stringify(r)).not.toContain('Tracklist');
+  });
+  it('leaves out drafts and videos still processing', () => {
+    expect(toRenameRow({ videoId: 'v1', title: 'x', draftStatus: 'DRAFT_STATUS_DRAFT' })).toBe(null);
+    expect(toRenameRow({ videoId: 'v1', title: 'x', status: 'VIDEO_STATUS_UPLOADED' })).toBe(null);
+    expect(toRenameRow({ videoId: 'v1', title: 'x', status: 'VIDEO_STATUS_PROCESSED', draftStatus: 'DRAFT_STATUS_NONE' })).toMatchObject({ videoId: 'v1', views: 0, at: 0 });
+  });
+  it('reads every page of the channel', async () => {
+    const call = vi.fn(async (_p: string, body: Record<string, unknown>) => (body.pageToken
+      ? { videos: [{ videoId: 'v2', title: 'B' }] }
+      : { videos: [{ videoId: 'v1', title: 'A' }, { videoId: 'v3', title: 'D', draftStatus: 'DRAFT_STATUS_DRAFT' }], nextPageToken: 't2' }));
+    setYoutubei(call);
+    vi.useRealTimers();
+    expect((await listForRename())!.map((r) => r.videoId)).toEqual(['v1', 'v2']);
+    expect(call.mock.calls[0]![1]).toMatchObject({ mask: { videoId: true, title: true, description: true } });
+  });
+  it("titleOf answers Studio's current title", async () => {
+    setYoutubei(vi.fn(async () => ({ videos: [{ videoId: 'v1', title: 'Now' }] })));
+    expect(await titleOf('v1')).toBe('Now');
+    setYoutubei(vi.fn(async () => ({ videos: [] })));
+    expect(await titleOf('v1')).toBe(null);
   });
 });

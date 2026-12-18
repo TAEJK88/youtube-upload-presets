@@ -11,6 +11,8 @@ import { SEL } from '../studio/sel';
 import { load as loadState, settings } from '../studio/state';
 import { TXT } from '../studio/txt';
 import { USERSCRIPT_HERE, userscriptHere } from '../studio/userscript-here';
+import { parseTracks } from '../template';
+import type { RenameRow } from '../rename-titles';
 import { tracklistAt } from '../tracklist';
 import { claimInfo, DEFAULTS, privacyOf, short, songNorm } from './core';
 import { count, load, save, write } from './store';
@@ -25,6 +27,29 @@ import { yti } from './youtubei';
 // CHANNEL_ID names the keys the data is stored under, and like every MAIN-world answer it is
 // page data (main-ops.ts): only a real channel id is taken, anything else falls back to the
 // address (currentChannel(), 4625).
+// Rename's read of the channel. UNVERIFIED against a live answer: metrics.viewCount,
+// timePublishedSeconds, status and draftStatus (README "Live checks"). A missing field reads as
+// 0 views / no time / a finished video, so a wrong name hides a number but never a video.
+export const RENAME_MASK: Record<string, unknown> = {
+  videoId: true, title: true, description: true, privacy: true, timePublishedSeconds: true, metrics: { all: true }, status: true, draftStatus: true,
+};
+const TIMESTAMP_LINE = /^\s*(\d{1,2}:)?\d{1,2}:\d{2}/;
+// One video as a Rename row: the tracklist's artists, first track and count, never the description.
+// null: a draft, or a video Studio is still processing (neither has a normal edit page).
+export function toRenameRow(v: unknown): RenameRow | null {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, any>;
+  if (typeof o.videoId !== 'string') return null;
+  if (typeof o.draftStatus === 'string' && o.draftStatus !== 'DRAFT_STATUS_NONE') return null;
+  if (typeof o.status === 'string' && o.status !== 'VIDEO_STATUS_PROCESSED') return null;
+  const lines = String(o.description || '').split(/\r?\n/).filter((l) => TIMESTAMP_LINE.test(l)).join('\n');
+  const { artistList, track1, trackcount } = parseTracks(lines);
+  return {
+    videoId: o.videoId, title: typeof o.title === 'string' ? o.title : '',
+    views: +(o.metrics?.viewCount ?? 0) || 0, at: (+(o.timePublishedSeconds ?? 0) || 0) * 1000,
+    artists: artistList, track1, trackcount,
+  };
+}
+
 const ycfg = (k: string): any => {
   const v = cachedCfg(k);
   return k === 'CHANNEL_ID' && !(typeof v === 'string' && /^UC[\w-]{22}$/.test(v)) ? undefined : v;
@@ -347,6 +372,37 @@ const switchToChannel: typeof switcher = (t, next) => {
       pages++;
     } while (tok && pages < 4);
     return out.sort((a, b) => a.at - b.at);
+  }
+  // Rename (Tools tab): every upload on the channel, as rows for the panel's proposals. Paged like
+  // listVideos, without its scan progress (this read is not a scan).
+  async function listForRename(): Promise<RenameRow[] | null> {
+    if (!ycfg('INNERTUBE_CONTEXT')) return null;
+    const CH = currentChannel();
+    const out: RenameRow[] = [];
+    let tok: string | undefined, pages = 0;
+    do {
+      const body: Record<string, unknown> = {
+        filter: { and: { operands: [{ channelIdIs: { value: CH } }, { videoOriginIs: { value: 'VIDEO_ORIGIN_UPLOAD' } }] } },
+        order: 'VIDEO_ORDER_DISPLAY_TIME_DESC', pageSize: 50, mask: RENAME_MASK,
+      };
+      if (tok) body.pageToken = tok;
+      const j = await yti('creator/list_creator_videos', body);
+      for (const v of j.videos || []) { const r = toRenameRow(v); if (r) out.push(r); }
+      tok = j.nextPageToken;
+      pages++;
+      if (tok) await sleep(300);
+    } while (tok && pages < 400);
+    return out;
+  }
+  // Studio's current title of one video (Rename checks a saved title with it); null: not in the answer.
+  async function titleOf(videoId: string): Promise<string | null> {
+    const j = await yti('creator/get_creator_videos', { failOnError: true, videoIds: [videoId], mask: { videoId: true, title: true } });
+    const v = (j.videos || []).find((x: any) => x.videoId === videoId);
+    return v && typeof v.title === 'string' ? v.title : null;
+  }
+  // Rename's run (Task 5 of the plan fills it in).
+  async function startRenameRun(_items: { videoId: string; from: string; to: string }[], _restore = false): Promise<string> {
+    return L('การเปลี่ยนชื่อยังไม่พร้อม', 'Rename is not ready yet');
   }
   async function scanClaims({ show = true }: { show?: boolean } = {}): Promise<ClaimRow[] | null> {
     if (scanning) return null;
@@ -1520,7 +1576,7 @@ export function startScan(what: unknown): void {
 
 export {
   cfg, saveCfg, studioIsEnglish, currentChannel, channelName, chGet, chSet, chMerge, chList, chRunItem, invalidateCounts, getCounts,
-  scanning, scanProg, listVideos, listScheduled, scanClaims, getSongs, adsScanning, scanAds, collabScanning, collabBusy, scanCollab,
+  scanning, scanProg, listVideos, listScheduled, listForRename, titleOf, startRenameRun, scanClaims, getSongs, adsScanning, scanAds, collabScanning, collabBusy, scanCollab,
   getRun, setRun, getAdsRun, setAdsRun, getCollabRun, setCollabRun, collabLinks, fuGet, fuSet, fuCount, fuBusy, fuNext,
   getAP, setAP, apBusy, trimStage, adsStage, collabStage, workerHere, setTrimStage, setAdsStage, setCollabStage, flash, dur,
   computeStatus, log, startRescheduleRun, reschedStep, reschedStage,
