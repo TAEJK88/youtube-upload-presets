@@ -42,16 +42,21 @@ export function parseTracks(txt: unknown, priority: string[] = []) {
 
 // The preset's artist pool in a random order. The order is drawn from the seed (the clip's file
 // name and number), so one clip keeps its names every time its title, description and tags are built.
-export function pickArtists(pool: string[], seed: string): string[] {
-  const out = [...new Set(pool.map((a) => String(a).trim()).filter(Boolean))];
+// A random sequence in [0, 1) drawn from a seed: the same seed gives the same sequence.
+export function seededRand(seed: string): () => number {
   let h = 2166136261;
   for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
-  const rand = () => {
+  return () => {
     h = (h + 0x6d2b79f5) | 0;
     let t = Math.imul(h ^ (h >>> 15), 1 | h);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+export function pickArtists(pool: string[], seed: string): string[] {
+  const out = [...new Set(pool.map((a) => String(a).trim()).filter(Boolean))];
+  const rand = seededRand(seed);
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
     [out[i], out[j]] = [out[j]!, out[i]!];
