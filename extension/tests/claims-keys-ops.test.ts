@@ -93,3 +93,14 @@ describe('ops', () => {
     expect(isClaimsOp({ op: 'set', key: 'cfg' })).toBe(true); // undefined went missing in JSON: a removal (review m1)
   });
 });
+
+describe('Rename keys', () => {
+  it('takes merges on the history and the run, run items on the run, and only sets on the pattern set', async () => {
+    const { isClaimsOp } = await import('../lib/claims/ops');
+    expect(isClaimsOp({ op: 'merge', key: 'renameHistory:UCabc', entries: { v1: { from: 'a', to: 'b', at: 'x' } } })).toBe(true);
+    expect(isClaimsOp({ op: 'merge', key: 'renameRun:UCabc', entries: { active: false } })).toBe(true);
+    expect(isClaimsOp({ op: 'runItem', key: 'renameRun:UCabc', by: 'videoId', id: 'v1', state: 'renamed', msg: '' })).toBe(true);
+    expect(isClaimsOp({ op: 'set', key: 'renameSet:UCabc', value: { lines: [], rev: 1, rolls: {} } })).toBe(true);
+    expect(isClaimsOp({ op: 'merge', key: 'renameSet:UCabc', entries: { rev: 2 } })).toBe(false);
+  });
+});

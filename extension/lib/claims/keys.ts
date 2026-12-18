@@ -5,6 +5,7 @@
 export const CH_KEYS = [
   'claimScan', 'adsScan', 'adsResults', 'adsRun', 'collabScan', 'collabResults', 'collabRun', 'collabLinks',
   'trimQueue', 'trimResults', 'trimRun', 'followUp', 'autopilot', 'rescheduleRun',
+  'renameSet', 'renameRun', 'renameHistory',
 ] as const;
 export type ChKey = (typeof CH_KEYS)[number];
 export const GLOBAL_KEYS = ['cfg', 'songHistory', 'collabHandles', 'logOpen'] as const;

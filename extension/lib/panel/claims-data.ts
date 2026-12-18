@@ -2,7 +2,8 @@ import { browser } from 'wxt/browser';
 import { DEFAULTS } from '../claims/core';
 import { channelKeys, chKey } from '../claims/keys';
 import type { ClaimsOp } from '../claims/ops';
-import type { AdsScan, Autopilot, ClaimScan, ClaimsCfg, CollabScan, FollowUp, ResultEntry, Run, Songs } from '../claims/types';
+import type { AdsScan, Autopilot, ClaimScan, ClaimsCfg, CollabScan, FollowUp, RenameHistory, ResultEntry, Run, Songs } from '../claims/types';
+import type { RenameSet } from '../rename-titles';
 import { sendMessage } from '../messages';
 
 // What the Copyright tab shows from chrome.storage.local for the bound tab's channel (the
@@ -23,6 +24,9 @@ export interface ClaimsData {
   adsRun: Run | null;
   collabRun: Run | null;
   rescheduleRun: Run | null;
+  renameSet: RenameSet;
+  renameRun: Run | null;
+  renameHistory: RenameHistory;
   followUp: FollowUp;
   autopilot: Autopilot;
   songs: Songs;
@@ -32,6 +36,16 @@ export interface ClaimsData {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const obj = <T>(v: unknown, d: T): T => (isObj(v) ? (v as T) : d);
+
+// The stored pattern set, or an empty one: only its well-formed parts are kept.
+function toRenameSet(v: unknown): RenameSet {
+  const o = obj<Partial<RenameSet>>(v, {});
+  const lines = Array.isArray(o.lines) ? o.lines.filter((l): l is string => typeof l === 'string') : [];
+  const rev = typeof o.rev === 'number' && Number.isFinite(o.rev) ? o.rev : 0;
+  const rolls: Record<string, number> = {};
+  for (const [id, n] of Object.entries(obj<Record<string, unknown>>(o.rolls, {}))) if (typeof n === 'number' && Number.isFinite(n)) rolls[id] = n;
+  return { lines, rev, rolls };
+}
 
 export function toClaimsData(ch: string, raw: Record<string, unknown>): ClaimsData {
   const k = (name: Parameters<typeof chKey>[0]) => raw[chKey(name, ch)];
@@ -50,6 +64,9 @@ export function toClaimsData(ch: string, raw: Record<string, unknown>): ClaimsDa
     adsRun: obj<Run | null>(k('adsRun'), null),
     collabRun: obj<Run | null>(k('collabRun'), null),
     rescheduleRun: obj<Run | null>(k('rescheduleRun'), null),
+    renameSet: toRenameSet(k('renameSet')),
+    renameRun: obj<Run | null>(k('renameRun'), null),
+    renameHistory: obj(k('renameHistory'), {}),
     followUp: obj(k('followUp'), {}),
     autopilot: obj<Autopilot>(k('autopilot'), { on: false, next: 0 }), // getAP() (5823)
     songs: obj(raw.songHistory, {}),

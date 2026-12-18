@@ -126,3 +126,19 @@ describe('the Copyright tab data', () => {
     expect(spy).toHaveBeenCalledWith('claims:op', { op: 'list', key: 'trimQueue:UC1', add: ['a'] });
   });
 });
+
+describe('Rename data', () => {
+  it('has defaults for the pattern set, run and history', () => {
+    const d = toClaimsData('UC1', {});
+    expect(d.renameSet).toEqual({ lines: [], rev: 0, rolls: {} });
+    expect(d.renameRun).toBe(null);
+    expect(d.renameHistory).toEqual({});
+  });
+  it('reads the stored pattern set and history of this channel', () => {
+    const set = { lines: ['{title} Mix'], rev: 3, rolls: { v1: 1 } };
+    const d = toClaimsData('UC1', { 'renameSet:UC1': set, 'renameHistory:UC1': { v1: { from: 'a', to: 'b', at: 'x' } } });
+    expect(d.renameSet).toEqual(set);
+    expect(d.renameHistory.v1).toEqual({ from: 'a', to: 'b', at: 'x' });
+    expect(channelKeys('UC1')).toEqual(expect.arrayContaining(['renameSet:UC1', 'renameRun:UC1', 'renameHistory:UC1']));
+  });
+});
