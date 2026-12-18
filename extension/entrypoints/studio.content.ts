@@ -24,6 +24,7 @@ import { installTitleMark, setTitleMark } from '@/lib/studio/page-notify';
 import { setPageUi } from '@/lib/studio/page-ui';
 import { installQuickActions } from '@/lib/studio/quick-actions';
 import { installDraftApply } from '@/lib/studio/draft-select';
+import { renameApply, renameList } from '@/lib/studio/rename';
 import { rescheduleApply, rescheduleList } from '@/lib/studio/reschedule';
 import { getQueueFile, setBridge } from '@/lib/studio/queue-files';
 import { uploadDialogOpen, waitFor } from '@/lib/studio/automation';
@@ -149,6 +150,9 @@ export default defineContentScript({
     // userscript is in the page, like the other runs (its answer says so to the panel too).
     onMessage('reschedule:list', () => rescheduleList());
     onMessage('reschedule:apply', ({ data }) => unlessUserscript(() => rescheduleApply(data)) ?? { error: USERSCRIPT_HERE() });
+    // Rename (Tools tab): the same, for titles.
+    onMessage('rename:list', () => renameList());
+    onMessage('rename:apply', ({ data }) => unlessUserscript(() => renameApply(data)) ?? { error: USERSCRIPT_HERE() });
     onMessage('claims:stop', () => stopAll());
     onMessage('claims:autopilot', ({ data }) => void autopilotDue(data).catch((e) => console.error('[ytup] autopilot nudge', e)));
     // The userscript's FAB: opens the side panel (needs the click's user gesture — see README), on

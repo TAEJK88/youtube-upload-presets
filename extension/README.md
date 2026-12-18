@@ -414,7 +414,7 @@ packages in the maps' `sources` (Vite strips the licence comments from the minif
 
 ## CSV exports
 
-The Copyright tab's CSV files (claims, claimed songs, upload history) are written as the
+The Copyright tab's CSV files (claims, claimed songs, upload history, Rename's history) are written as the
 userscript wrote them: every cell quoted, nothing else changed. A video or song title that
 starts with `=`, `+`, `-` or `@` is therefore read as a formula by Excel or Google Sheets. The
 titles come from YouTube, so open these files as text, or with formulas off, if a channel's
@@ -1839,6 +1839,34 @@ observation.
        If none of these lines is there, **record** what the lines say instead. If no card
        stays on "Retrying", **record** that too, then repeat with more clips and a longer time
        in the background.
+
+### Rename (Tools tab)
+
+Use a test channel with a few uploads that have a timestamped tracklist in the description. The
+pattern syntax: one pattern per line; `{a|b|c}` draws one option per video; the variables are
+`{title}` (the current title), `{artists}`, `{track1}`, `{trackcount}` (from the description's
+timestamped lines), `{year}` and `{producer}` (Settings); `[[ … ]]` drops out when a variable in
+it is empty; a line written twice is drawn twice as often.
+
+The fields below were not seen in a live answer when Rename was built (`RENAME_MASK` in
+`lib/claims/claims.ts`); a wrong name shows 0 views or no date, it does not hide a video.
+
+R1. **The list.** Tools → Rename. **Record** whether each row's views and date match Studio's
+    Content list, and whether a draft (an upload whose details were never saved) and a video still
+    processing are left out (`metrics.viewCount`, `timePublishedSeconds`, `draftStatus`, `status`).
+R2. **The proposals.** Type `{title} | {Chill|Dark} Mix [[({trackcount} Songs)]]`, click outside.
+    Every row shows a new title; a video with a tracklist shows its song count; nothing is ticked.
+    **Draw again** on one row changes only that row.
+R3. **Rename one video.** Tick one row, **Rename 1 videos** → the question → **Rename now**. The
+    status card shows "Renaming: video 1 of 1" with the steps; Studio opens the video's page, the
+    title box shows the new title, Save goes grey; the row says ✅ Renamed. **Record** whether
+    Studio's Content list shows the new title (the run checks it with `creator/get_creator_videos`).
+R4. **Changed in Studio.** Load the list, rename a ticked video by hand in Studio, then run
+    Rename on it: the row says "⏭ Skipped: Changed in Studio" and the hand-typed title stays.
+R5. **Stop.** Start a rename of 3 videos and press Stop on the status card while the first page is
+    open. The run ends; no other video's page opens; Studio does not ask "Leave site?".
+R6. **Restore.** The history box counts the renamed videos. **Restore old titles** → **Restore N
+    videos** puts the old titles back and the count goes down. **⬇ CSV** downloads the record.
 
 ### Known behaviour, Phase 4a (note, don't test)
 

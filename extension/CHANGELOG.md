@@ -3,6 +3,18 @@
 The version is `version` in `package.json` (the manifest's version). A release is the tag
 `v<version>` on GitHub with the zip attached.
 
+## Unreleased
+
+- **Rename** in the Tools tab gives a channel's uploads new titles from your own patterns. Write
+  one pattern per line; each video draws one line, and `{a|b|c}` in a line draws one option per
+  video, so the titles don't all read the same. `{title}` is the current title; `{artists}`,
+  `{track1}` and `{trackcount}` come from the description's tracklist. Every video's new title
+  shows next to the old one before anything changes, and can be drawn again or typed by hand.
+  Nothing is ticked when the list opens. The ticked videos are renamed one at a time on their
+  Studio page, behind the same lock and Stop as Reschedule; a video whose title changed in Studio
+  since the list is skipped. Every rename is recorded in this browser: **Restore old titles** puts
+  them back, and **⬇ CSV** downloads the record (it is not in the backup file).
+
 ## 5.2.6 — 2026-12-02
 
 A short video can now upload as a single song, without a preset. To update, follow README,

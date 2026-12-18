@@ -39,11 +39,11 @@ const pane = () => within(screen.getAllByRole('tabpanel').at(-1)!);
 const ready = () => waitFor(() => expect((screen.getByRole('tab', { name: /Songs/, hidden: true }) as HTMLButtonElement).disabled).toBe(false));
 
 describe('Tools tab', () => {
-  it('shows the status card, Scan, the four groups and a sub-tab per Copyright tool, with counts', async () => {
+  it('shows the status card, Scan, the five groups and a sub-tab per Copyright tool, with counts', async () => {
     renderPanel(<CopyrightTab />, fakePanel(), undefined, fakeClaims({ state: claimsStateWith({ counts }) }));
     expect(screen.getByText('Ready')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Scan claims/ })).toBeTruthy();
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Copyright 4 claims', 'Ads off', 'Collab', 'Reschedule', 'Claim list (4)', 'Songs (9)', 'Fix tracklist', 'Options']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Copyright 4 claims', 'Ads off', 'Collab', 'Reschedule', 'Rename', 'Claim list (4)', 'Songs (9)', 'Fix tracklist', 'Options']);
     expect(active(/Copyright/)).toBe(true);
     expect(active('Claim list (4)')).toBe(true);
   });
@@ -1273,12 +1273,12 @@ describe('Tools tab review fixes', () => {
   // the Thai labels lost their counts (measured in Chrome). The groups take a third of the bar each;
   // Copyright's tools sit in a size container: two a row, four from 448px of it. happy-dom has no
   // layout or container queries, so this pins the classes; the widths are in the comments by the bars.
-  it("groups two a row when narrow, four from 360px of bar; Copyright's tools two a row, four from 448px", async () => {
+  it("groups two a row when narrow, three from 360px and five from 450px of bar; Copyright's tools two a row, four from 448px", async () => {
     renderPanel(<CopyrightTab />, fakePanel(), undefined, fakeClaims());
     await ready();
     const groups = screen.getByRole('tablist', { name: 'Tools' });
-    expect([...groups.classList].filter((c) => /grid-cols-/.test(c))).toEqual(['grid-cols-2', '@min-[360px]:grid-cols-4']);
-    expect(within(groups).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Copyright', 'Ads off', 'Collab', 'Reschedule']);
+    expect([...groups.classList].filter((c) => /grid-cols-/.test(c))).toEqual(['grid-cols-2', '@min-[360px]:grid-cols-3', '@min-[450px]:grid-cols-5']);
+    expect(within(groups).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Copyright', 'Ads off', 'Collab', 'Reschedule', 'Rename']);
     const bar = screen.getByRole('tablist', { name: 'Copyright tools' });
     expect(bar.parentElement!.classList.contains('@container')).toBe(true);
     expect(bar.classList.contains('grid-cols-2')).toBe(true);
