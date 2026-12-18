@@ -49,7 +49,13 @@ export async function scheduleOnEditPage(date: Date, stage: (idx: number, detail
   done.click();
   if (!(await waitFor(() => !popupShown(), 8000))) return { error: L('หน้าต่าง Visibility ไม่ปิดหลังกด Done', 'The Visibility dialog did not close after Done'), dirty: true };
   if (!stillOn()) return { error: STOPPED(), dirty: true };
-  stage(2, L('กด Save…', 'Clicking Save…'));
+  return savePage(stage, 2);
+}
+
+// The page's Save, once a change is in the page (Reschedule, Rename): click it and wait until
+// it turns off again, which is when Studio has taken the change.
+export async function savePage(stage: (idx: number, detail: string) => void, idx: number): Promise<PageResult> {
+  stage(idx, L('กด Save…', 'Clicking Save…'));
   const save = await waitFor(() => { const x = shown<HTMLElement>(SEL.studioSaveHost); return x && !off(x) ? x : null; }, 10000);
   if (!save) return { error: L('ปุ่ม Save ของหน้าไม่พร้อม', "The page's Save button is not ready"), dirty: true };
   (save.querySelector('button') || save).click();
