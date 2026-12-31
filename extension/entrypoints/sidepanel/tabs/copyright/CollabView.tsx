@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { fmt } from '@/lib/claims/core';
 import type { ClaimsState } from '@/lib/claims/types';
 import { parseHandles } from '@/lib/collab';
+import { COLLAB_MAX, hasHandle, mergeHandles, typedHandles, withoutHandle } from '@/lib/collab-channels';
 import { L, locale } from '@/lib/i18n';
 import { claimsWrite, type ClaimsData } from '@/lib/panel/claims-data';
 import { collabShown, collabWhere, type CollabPick } from '@/lib/panel/claims-runs';
@@ -11,6 +12,7 @@ import { inviteWaits, waitingByHandle } from '@/lib/panel/collab-pending';
 import { TextField } from '../../fields';
 import { usePanel } from '../../panel';
 import { notConnected, saveFailed } from '../../save-failed';
+import { ChannelChips } from './ChannelChips';
 import { SubView } from './SubView';
 import { useDropFinished } from './use-drop-finished';
 import { VideoList, VideoRow, type RowNote } from './VideoList';
@@ -35,9 +37,12 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 // `busy`: a scan or run is on (here, or another tab's run): no run starts from this list until it ends.
 // `idle`: the bound tab itself is free: a rescan takes no lock (D26), so only that gates it.
 export function CollabView({ data, state, busy, idle }: { data: ClaimsData; state: ClaimsState; busy: boolean; idle: boolean }) {
-  const { send } = usePanel();
+  const { send, data: panel } = usePanel();
   const scan = data.collabScan!; // the route opens this view only with a scan
-  const [handles, setHandles] = useState(data.collabHandles);
+  const [handles, setHandles] = useState(() => mergeHandles(parseHandles(data.collabHandles))); // picked for the next invite
+  const [draft, setDraft] = useState(''); // typed, not a chip yet
+  const [added, setAdded] = useState<string[]>([]);
+  const [gone, setGone] = useState<string[]>([]);
   const [q, setQ] = useState('');
   // Videos picked from Studio's Content bar come pre-ticked in scan.picked (skipping any already finished since).
   const initialPicked = () => {
@@ -55,30 +60,49 @@ export function CollabView({ data, state, busy, idle }: { data: ClaimsData; stat
     setPicked(initialPicked());
   }
   useDropFinished(data.collabResults, 'done', picked, setPicked);
-  // collabHandles was saved on every keystroke (5492); here a moment after the typing stops (a
-  // write is a message to the background), and at once when the view closes before that, or the
-  // side panel itself does (pagehide: no cleanup runs in a closing window).
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const unsaved = useRef<string | null>(null);
-  const saveNow = () => {
-    clearTimeout(timer.current);
-    if (unsaved.current === null) return;
-    void claimsWrite({ op: 'set', key: 'collabHandles', value: unsaved.current }).catch(saveFailed);
-    unsaved.current = null;
+  // Saved channels are shared by every channel, so the open one can be among them: never offered,
+  // and never invited to its own video. What was just added or forgotten shows before storage answers.
+  const self = panel?.channels.find((c) => c.id === data.ch)?.handle ?? '';
+  const chips = withoutHandle(mergeHandles(data.collabChannels, added, handles), self).filter((h) => !hasHandle(gone, h));
+  const chosen = chips.filter((h) => hasHandle(handles, h));
+  const savePicked = (list: string[]) => {
+    setHandles(list);
+    void claimsWrite({ op: 'set', key: 'collabHandles', value: list.join(', ') }).catch(saveFailed);
   };
-  const typed = (v: string) => {
-    setHandles(v);
-    unsaved.current = v;
-    clearTimeout(timer.current);
-    timer.current = setTimeout(saveNow, 400);
+  const tooMany = () => toast(L(`เชิญได้สูงสุด ${COLLAB_MAX} ช่องต่อรอบ`, `At most ${COLLAB_MAX} channels per run`));
+  // Saves what is typed as chips and picks them; null: something in it is not a handle (it stays in the box).
+  const add = (text: string): string[] | null => {
+    const { handles: typed, bad } = typedHandles(text);
+    if (bad.length) {
+      setDraft(text.replace(/[,\n]+/g, ' '));
+      toast(L(`ไม่ใช่ @handle: ${bad.map((b) => b.slice(1)).join(', ')}`, `Not an @handle: ${bad.map((b) => b.slice(1)).join(', ')}`));
+      return null;
+    }
+    setDraft('');
+    const names = withoutHandle(typed, self);
+    if (names.length < typed.length) toast(L(`${self} คือช่องนี้เอง`, `${self} is this channel`));
+    if (!names.length) return chosen;
+    const fresh = names.filter((h) => hasHandle(gone, h) || !hasHandle(data.collabChannels, h));
+    setAdded((v) => mergeHandles(v, fresh));
+    setGone((v) => v.filter((h) => !hasHandle(names, h)));
+    if (fresh.length) void claimsWrite({ op: 'list', key: 'collabChannels', add: fresh }).catch(saveFailed);
+    const all = mergeHandles(chosen, names);
+    if (all.length > COLLAB_MAX) tooMany();
+    const next = all.slice(0, COLLAB_MAX);
+    savePicked(next);
+    return next;
   };
-  useEffect(() => {
-    window.addEventListener('pagehide', saveNow);
-    return () => {
-      window.removeEventListener('pagehide', saveNow);
-      saveNow();
-    };
-  }, []);
+  const toggle = (h: string) => {
+    if (hasHandle(chosen, h)) return savePicked(withoutHandle(chosen, h));
+    if (chosen.length >= COLLAB_MAX) return void tooMany();
+    savePicked([...chosen, h]);
+  };
+  const forget = (h: string) => {
+    setGone((v) => mergeHandles(v, [h]));
+    setAdded((v) => withoutHandle(v, h));
+    void claimsWrite({ op: 'list', key: 'collabChannels', del: data.collabChannels.filter((x) => hasHandle([h], x)).concat(h) }).catch(saveFailed);
+    if (hasHandle(handles, h)) savePicked(withoutHandle(chosen, h));
+  };
   const chip = (kind: CollabPick, label: string) => (
     <Button size="sm" className="h-auto min-h-8 py-1 whitespace-normal" onClick={() => {
       const d = collabWhere(kind, scan.rows, data.collabResults, q);
@@ -86,7 +110,9 @@ export function CollabView({ data, state, busy, idle }: { data: ClaimsData; stat
     }}>{label}</Button>
   );
   const go = () => {
-    const list = parseHandles(handles);
+    // a handle typed but not entered counts too
+    const list = draft.trim() ? add(draft) : chosen;
+    if (!list) return;
     if (!list.length) return void toast(L('ใส่ @handle ของช่องที่จะเชิญก่อน', 'Enter the @handle of the channel to invite first'));
     const ids = scan.rows.filter((r) => picked.has(r.videoId)).map((r) => r.videoId);
     if (!ids.length || busy) return;
@@ -121,8 +147,9 @@ export function CollabView({ data, state, busy, idle }: { data: ClaimsData; stat
       </>}
     >
       <Step n={1} title={invite}>
-        <div className="text-xs text-fg3">{L('@handle คั่นด้วย , (สูงสุด 10)', '@handle, comma-separated (max 10)')}</div>
-        <TextField value={handles} onValue={typed} placeholder="@handle1, @handle2" aria-label={invite} />
+        <div className="text-xs text-fg3">{L(`แตะเพื่อเลือก · เลือกแล้ว ${chosen.length} จากสูงสุด ${COLLAB_MAX} ช่อง`, `Tap to include · ${chosen.length} of ${COLLAB_MAX} picked`)}</div>
+        <ChannelChips channels={chips} picked={new Set(chosen.map((h) => h.toLowerCase()))} text={draft} label={invite}
+          onText={setDraft} onAdd={add} onToggle={toggle} onForget={forget} />
       </Step>
       <Step n={2} title={L(`เลือกคลิป (${picked.size})`, `Pick videos (${picked.size})`)}>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -157,6 +184,7 @@ export function CollabView({ data, state, busy, idle }: { data: ClaimsData; stat
         ) : <div className="text-[13px] text-ok">{L('ช่องนี้ยังไม่มีคลิป', 'This channel has no videos yet')}</div>}
       </Step>
       <Step n={3} title={L('ส่งลิงก์คำเชิญให้อีกฝ่าย', 'Send the invite link')}>
+        {panel?.settings.autoAcceptInvite !== false && <div className="text-xs text-fg3">{L('ช่องของคุณเอง: ระบบสลับไปกดยอมรับให้ทีละช่องหลังเชิญเสร็จ แล้วกลับมาที่ช่องนี้', 'Your own channels: accepted for you one by one after inviting, then back to this channel')}</div>}
         <div className="text-xs break-words text-fg3">{L('YouTube ไม่ส่งคำเชิญให้เอง หลังเชิญเสร็จต้องส่งลิงก์คำเชิญให้อีกฝ่ายเปิดแล้วกดยอมรับ (ช่องละลิงก์เดียว ใช้ได้กับทุกคลิป)', "YouTube doesn't send the invite itself: after inviting, send the invite link to the other channel to open and accept (one link per channel, covers every video)")}</div>
         {links.length > 0 ? (
           <div className="rounded-[12px] bg-tint/5 p-2.5 text-[13px]">

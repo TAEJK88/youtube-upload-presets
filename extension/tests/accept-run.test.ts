@@ -1,0 +1,258 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ACCEPT_STALE, createAcceptRun, leaveStuckSwitcher, type AcceptDeps } from '../lib/accept-run';
+import type { AcceptQueue } from '../lib/invite-keys';
+import type { InviteEnv } from '../lib/invite';
+
+const HOME = 'UChome0000000000000000';
+const A = 'UCaaaa0000000000000000';
+const B = 'UCbbbb0000000000000000';
+const link = (ch: string) => `https://studio.youtube.com/channel/${ch}/collaboration/${HOME}`;
+const item = (handle: string, channel: string, videoIds = ['v1']) => ({ handle, name: handle.slice(1), channel, link: link(channel), videoIds });
+const KEY = 'inviteAcceptQueue';
+
+// One browser: the store outlives pages, each tab keeps its own sessionStorage, and page() is a page load.
+function browser() {
+  const store: Record<string, unknown> = {};
+  const ended = vi.fn();
+  const switchTo = vi.fn();
+  const tab = () => {
+    const session = new Map<string, string>();
+    return (url: string, over: Partial<AcceptDeps> = {}) => {
+      const u = new URL(url);
+      const nav: string[] = [];
+      const location = { hostname: u.hostname, pathname: u.pathname, search: u.search, get href() { return url; }, set href(v: string) { nav.push(v); } };
+      const timers: { fn: () => void; dead: boolean }[] = [];
+      const env = {
+        location, console: { info() {} },
+        setInterval: (fn: () => void) => { const t = { fn, dead: false }; timers.push(t); return t; },
+        clearInterval: (t: { dead: boolean }) => { t.dead = true; },
+        session: { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => void session.set(k, v), removeItem: (k: string) => void session.delete(k) },
+        getValue: (k: string, d: unknown) => (k in store ? structuredClone(store[k]) : d),
+        setValue: (k: string, v: unknown) => { store[k] = structuredClone(v); },
+      } as unknown as InviteEnv;
+      const halt = vi.fn();
+      const run = createAcceptRun(env, {
+        here: () => (u.pathname.match(/channel\/(UC\w+)/) || [])[1] ?? 'unknown',
+        switchTo, mayLeave: async () => true, visitEnded: () => false, halt, ended, ...over,
+      });
+      return { run, nav, halt, env, poll: () => timers.filter((t) => !t.dead).forEach((t) => t.fn()) };
+    };
+  };
+  const q = () => store[KEY] as AcceptQueue;
+  return { store, tab, q, states: () => q().items.map((i) => i.state), ended, switchTo };
+}
+const studio = (ch: string) => `https://studio.youtube.com/channel/${ch}`;
+const card = (ch: string) => `${studio(ch)}/videos/upload?d=acd&v=v1&inviterChannelId=${HOME}`;
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(1_000_000); });
+afterEach(() => vi.useRealTimers());
+
+describe('accept round', () => {
+  it('accepts on every channel in order, then goes back to the first one', async () => {
+    const b = browser();
+    const load = b.tab();
+    const home = load(studio(HOME));
+    home.run.start([item('@a', A), item('@b', B)], HOME, { handle: '@home', name: 'Home' });
+    await home.run.tick();
+    expect(b.switchTo).toHaveBeenLastCalledWith({ handle: '@a', name: 'a' }, link(A));
+    expect(b.states()).toEqual(['switching', 'pending']);
+
+    let done = false;
+    const onA = load(card(A), { visitEnded: () => done });
+    await onA.run.tick();
+    expect(b.states()).toEqual(['accepting', 'pending']);
+    await onA.run.tick(); // still at it: no switch under the visit
+    expect(b.switchTo).toHaveBeenCalledTimes(1);
+    b.store.inviteAccepted = { [A]: { [HOME]: { videos: { v1: 5 } } } };
+    done = true;
+    await onA.run.tick();
+    expect(b.states()).toEqual(['done', 'pending']);
+    await onA.run.tick();
+    expect(b.switchTo).toHaveBeenLastCalledWith({ handle: '@b', name: 'b' }, link(B));
+
+    const onB = load(card(B), { visitEnded: () => true });
+    await onB.run.tick();
+    b.store.inviteAccepted = { [B]: { [HOME]: { clearedAt: Date.now() } } }; // "No new requests yet"
+    await onB.run.tick();
+    await onB.run.tick();
+    expect(b.switchTo).toHaveBeenLastCalledWith({ handle: '@home', name: 'Home' }, studio(HOME));
+    expect(b.ended).not.toHaveBeenCalled();
+
+    const back = load(studio(HOME));
+    await back.run.tick();
+    expect(b.ended).toHaveBeenCalledWith(expect.objectContaining({ active: false }));
+    expect(b.states()).toEqual(['done', 'done']);
+    expect(back.run.current()).toBe(null);
+    await back.run.tick(); // over, not stopped: this page may still accept a link opened by hand
+    expect(back.halt).not.toHaveBeenCalled();
+  });
+
+  it('a switch that never lands is given up, and the next channel still gets its turn', async () => {
+    const b = browser();
+    const p = b.tab()(studio(HOME));
+    p.run.start([item('@a', A), item('@b', B)], HOME, { handle: '@home', name: 'Home' });
+    await p.run.tick();
+    b.store.inviteAfterSwitch = { link: link(A) };
+    vi.setSystemTime(Date.now() + 121_000);
+    await p.run.tick();
+    expect(b.states()).toEqual(['failed', 'pending']);
+    expect(b.store.inviteAfterSwitch).toBe(null); // its link must not open on a later switch
+    await p.run.tick();
+    expect(b.states()).toEqual(['failed', 'switching']);
+  });
+
+  it('a visit that ends with a video still waiting is not called accepted', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(studio(HOME));
+    p.run.start([item('@a', A, ['v1', 'v2'])], HOME, { handle: '@home', name: 'Home' });
+    await p.run.tick();
+    b.store.inviteAccepted = { [A]: { [HOME]: { videos: { v1: 5 }, clearedAt: 1 } } }; // cleared before this round
+    const onA = load(card(A), { visitEnded: () => true });
+    await onA.run.tick();
+    await onA.run.tick();
+    expect(b.states()).toEqual(['failed']);
+  });
+
+  it('a channel with no newly invited video is accepted only once YouTube says nothing is left', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(studio(HOME));
+    p.run.start([item('@a', A, [])], HOME, { handle: '@home', name: 'Home' });
+    await p.run.tick();
+    const onA = load(card(A), { visitEnded: () => true });
+    b.store.inviteAccepted = { [A]: { [HOME]: { videos: { old: 5 } } } };
+    await onA.run.tick();
+    await onA.run.tick();
+    expect(b.states()).toEqual(['failed']);
+  });
+
+  it('each page of a long visit is progress; one that goes quiet is given up', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(studio(HOME));
+    p.run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    await p.run.tick();
+    await load(card(A)).run.tick();
+    for (let i = 0; i < 5; i++) {
+      vi.setSystemTime(Date.now() + 200_000);
+      const next = load(card(A)); // the watcher reopened the link for the next video
+      await next.run.tick();
+      expect(b.states()).toEqual(['accepting']);
+    }
+    const last = load(card(A));
+    vi.setSystemTime(Date.now() + 241_000);
+    await last.run.tick();
+    expect(b.states()).toEqual(['failed']);
+  });
+
+  it('waits while an upload is in the way, and stays alive meanwhile', async () => {
+    const b = browser();
+    let free = false;
+    const p = b.tab()(studio(HOME), { mayLeave: async () => free });
+    p.run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    for (let i = 0; i < 40; i++) { vi.setSystemTime(Date.now() + 30_000); await p.run.tick(); } // 20 minutes
+    expect(b.switchTo).not.toHaveBeenCalled();
+    expect(p.run.current()).not.toBe(null);
+    free = true;
+    await p.run.tick();
+    expect(b.switchTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('Stop while the lock is being asked for: no switch', async () => {
+    const b = browser();
+    let grant!: (v: boolean) => void;
+    const p = b.tab()(studio(HOME), { mayLeave: () => new Promise((r) => { grant = r; }) });
+    p.run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    const t = p.run.tick();
+    expect(p.run.stop()).toBe(true);
+    grant(true);
+    await t;
+    expect(b.switchTo).not.toHaveBeenCalled();
+    expect(p.run.stop()).toBe(false);
+  });
+
+  it('Stop pressed in another tab halts the page that is accepting', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(studio(HOME));
+    p.run.start([item('@a', A), item('@b', B)], HOME, { handle: '@home', name: 'Home' });
+    await p.run.tick();
+    const onA = load(card(A));
+    await onA.run.tick();
+    b.tab()(studio(HOME)).run.stop();
+    await onA.run.tick();
+    expect(onA.halt).toHaveBeenCalledTimes(1);
+    await onA.run.tick();
+    expect(b.switchTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('another tab sees the round but never drives it', async () => {
+    const b = browser();
+    b.tab()(studio(HOME)).run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    const other = b.tab()(studio(HOME));
+    await other.run.tick();
+    expect(other.run.current()).not.toBe(null);
+    expect(other.run.mine()).toBe(false);
+    expect(b.switchTo).not.toHaveBeenCalled();
+    other.run.start([item('@b', B)], HOME, { handle: '@home', name: 'Home' }); // refused: one is on
+    expect(b.q().items.map((i) => i.handle)).toEqual(['@a']);
+  });
+
+  it('a round whose tab was closed stops counting as on', () => {
+    const b = browser();
+    b.tab()(studio(HOME)).run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    vi.setSystemTime(Date.now() + ACCEPT_STALE + 1);
+    expect(b.tab()(studio(HOME)).run.current()).toBe(null);
+  });
+
+  it('without the first channel\'s @handle it ends where it is', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(studio(HOME));
+    p.run.start([item('@a', A)], HOME, { handle: '', name: 'Home' });
+    await p.run.tick();
+    const onA = load(card(A), { visitEnded: () => true });
+    await onA.run.tick();
+    await onA.run.tick();
+    await onA.run.tick();
+    expect(b.switchTo).toHaveBeenCalledTimes(1);
+    expect(b.ended).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the channel switcher that does not switch', () => {
+  const SWITCHER = 'https://www.youtube.com/account?next=x';
+  const waiting = async (b: ReturnType<typeof browser>) => {
+    const p = b.tab()(studio(HOME));
+    p.run.start([item('@a', A), item('@b', B)], HOME, { handle: '@home', name: 'Home' });
+    await p.run.tick();
+    b.store.pendingChannelSwitch = { at: Date.now(), next: studio(A), handle: '@a' };
+  };
+
+  it('goes back to Studio after a minute with that channel marked, and the round still on', async () => {
+    const b = browser();
+    await waiting(b);
+    const www = b.tab()(SWITCHER);
+    leaveStuckSwitcher(www.env);
+    www.poll();
+    expect(www.nav).toEqual([]);
+    vi.setSystemTime(Date.now() + 60_000);
+    www.poll();
+    expect(www.nav).toEqual(['https://studio.youtube.com/']);
+    expect(b.states()).toEqual(['failed', 'pending']);
+    expect(b.q().active).toBe(true);
+    expect(b.store.pendingChannelSwitch).toBe(null);
+  });
+
+  it('leaves a switcher page alone that is not the round\'s', async () => {
+    const b = browser();
+    await waiting(b);
+    b.store.pendingChannelSwitch = null; // picked already, or opened by hand
+    const byHand = b.tab()(SWITCHER);
+    leaveStuckSwitcher(byHand.env);
+    vi.setSystemTime(Date.now() + 90_000);
+    byHand.poll();
+    expect(byHand.nav).toEqual([]);
+  });
+});

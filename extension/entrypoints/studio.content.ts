@@ -1,8 +1,9 @@
 import '@/lib/debug-capture/studio'; // FIRST: the debug page shows what goes wrong below
 import { stopOnInvalidated } from '@/lib/content-lifecycle';
+import { createAcceptRun } from '@/lib/accept-run';
 import { createChannelSwitch } from '@/lib/channel-switch';
 import {
-  acceptInvitesFromPanel, adsFromPanel, autopilotDue, claimsState, collabFromPanel, initClaimsLock, installBackGuard, installConfirmWatch, setCfgRefresh, setChannelSwitcher, setClaimsLock,
+  acceptDeps, acceptInvitesFromPanel, adsFromPanel, autopilotDue, claimsState, collabFromPanel, initClaimsLock, installBackGuard, installConfirmWatch, setCfgRefresh, setAcceptRun, setChannelSwitcher, setClaimsLock,
   setClaimsUi, stopAll, trimFromPanel,
 } from '@/lib/claims/claims';
 import { createClaimsPage } from '@/lib/claims/page';
@@ -70,7 +71,8 @@ export default defineContentScript({
     const sw = createChannelSwitch(env);
     sw.watchChannelSwitcher();
     sw.recoverAfterSwitch();
-    const invite = createInviteWatcher(env);
+    let visitEnded = false;
+    const invite = createInviteWatcher({ ...env, onVisitEnd: () => { visitEnded = true; } });
     invite.watchInvite();
     invite.armSpaPoll();
     invite.openAfterSwitch();
@@ -142,6 +144,11 @@ export default defineContentScript({
     stop.add(() => setCfgRefresh(async () => {}));
     // An invite link as the destination: the channel's page first, then the link (P5-invite-two-step).
     setChannelSwitcher((t, next) => invite.switchThenOpen(sw, t, next));
+    // Accepting on every invited channel in turn (lib/accept-run.ts); its poll keeps pace in a hidden tab.
+    const accept = createAcceptRun(env, { ...acceptDeps, visitEnded: () => visitEnded, halt: () => invite.halt() });
+    setAcceptRun(accept);
+    stop.add(() => setAcceptRun(null));
+    env.steadyInterval!(() => void accept.tick().catch((e) => console.error('[ytup] accept round', e)), 1000);
     stop.add(installConfirmWatch());
     // A run asked from the panel is refused with the reason while the userscript is there.
     const unlessUserscript = <T,>(run: () => T) => (userscriptHere() ? void ui.toast(USERSCRIPT_HERE()) : run());

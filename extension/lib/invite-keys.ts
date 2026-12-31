@@ -17,3 +17,15 @@ export type InviteAccepted = Record<string, Record<string, InviteAcceptedPair>>;
 
 // /channel/<invitee>/collaboration/<inviter> (with optional trailing slash or ?si=… query), the link Studio's invite dialog gives.
 export const COLLAB_LINK = /^https:\/\/studio\.youtube\.com\/channel\/(UC[\w-]{10,})\/collaboration\/(UC[\w-]{10,})(?:\/?(?:\?.*)?)$/;
+
+// The accept round after a Collab run (lib/accept-run.ts). `at`: the last step forward; `beat`: the
+// last sign of life of the tab driving it; `from`: the channel that invited, and where it returns.
+export const INVITE_QUEUE_KEY = 'inviteAcceptQueue';
+export interface AcceptItem {
+  handle: string; name: string; channel: string; link: string; videoIds: string[];
+  state: 'pending' | 'switching' | 'accepting' | 'done' | 'failed';
+}
+export interface AcceptQueue {
+  token: string; started: number; at: number; beat: number; active: boolean; returning: boolean;
+  from: string; home: { handle: string; name: string }; items: AcceptItem[];
+}

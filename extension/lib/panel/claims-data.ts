@@ -32,7 +32,8 @@ export interface ClaimsData {
   followUp: FollowUp;
   autopilot: Autopilot;
   songs: Songs;
-  collabHandles: string;
+  collabHandles: string; // the channels picked for the next invite, comma-separated
+  collabChannels: string[]; // the saved ones (chips)
   logOpen: boolean;
 }
 
@@ -74,6 +75,7 @@ export function toClaimsData(ch: string, raw: Record<string, unknown>): ClaimsDa
     autopilot: obj<Autopilot>(k('autopilot'), { on: false, next: 0 }), // getAP() (5823)
     songs: obj(raw.songHistory, {}),
     collabHandles: typeof raw.collabHandles === 'string' ? raw.collabHandles : '',
+    collabChannels: Array.isArray(raw.collabChannels) ? raw.collabChannels.filter((x): x is string => typeof x === 'string') : [],
     logOpen: raw.logOpen === true,
   };
 }

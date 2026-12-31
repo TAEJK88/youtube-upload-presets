@@ -3,6 +3,18 @@
 The version is `version` in `package.json` (the manifest's version). A release is the tag
 `v<version>` on GitHub with the zip attached.
 
+## Unreleased
+
+- **Saved channels in Collab.** The channels you invite are chips now: type an @handle and press
+  Enter to save one, tap to include or skip it, × to forget it. Channels you invited before are
+  there already. Up to 10 per run, shared by all your channels.
+- **Invites accepted on every channel.** After inviting, the tab goes to each invited channel that
+  is yours, accepts there, and comes back to the channel you started on. Before, it stopped at the
+  first one. The status card shows each channel; one that fails doesn't hold up the rest. It waits
+  for uploads, and **Stop** ends it. It follows "Auto-accept channel permission invites".
+- **Stop** on a Collab run no longer switches channel to accept what was already sent.
+- More than 15 videos can be accepted on one channel in one go.
+
 ## 5.2.7 — 2026-12-31
 
 Collaboration invites are more reliable end to end, and you can pick videos for Collab directly

@@ -1,7 +1,7 @@
 import { ACCEPT_ROUND_KEY, afterFlush, SWITCHED_KEY, SWITCH_KEY, SWITCH_TTL, type SwitchEnv } from './channel-switch';
 import { acceptLabelMatches, INVITE_URL, normText } from './collab';
 import { L } from './i18n';
-import { COLLAB_LINK, INVITE_ACCEPTED_KEY, INVITE_NEXT_KEY, type InviteAccepted, type InviteNext } from './invite-keys';
+import { COLLAB_LINK, INVITE_ACCEPTED_KEY, INVITE_NEXT_KEY, INVITE_QUEUE_KEY, type AcceptQueue, type InviteAccepted, type InviteNext } from './invite-keys';
 import { clearSteady, steadyInterval } from './steady-tick';
 import { SEL } from './studio/sel';
 import { TXT } from './studio/txt';
@@ -15,6 +15,8 @@ export interface InviteEnv extends SwitchEnv {
   // This tab's sessionStorage, which outlives the trip through www.youtube.com: only the tab
   // that started a switch opens its invite link afterwards. Tests may leave it out.
   session?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+  // A visit is over and the link is not opened again (the accept round moves on, lib/accept-run.ts).
+  onVisitEnd?: () => void;
 }
 const NEXT_TAB = 'ytup-invite-next'; // sessionStorage: the InviteNext token this tab is waiting for
 // me / inviter: the pair the round belongs to, so another pair's round does not count as a reopen
@@ -154,8 +156,12 @@ export function createInviteWatcher(env: InviteEnv) {
     return out;
   }
   let inviteWatching = false;
+  let halted = false;
+  let stopVisit = () => {};
+  // Stop: nothing more is accepted on this page.
+  const halt = () => { halted = true; stopVisit(); };
   function watchInvite() {
-    if (inviteWatching) return; // กันตั้งนาฬิกาซ้อนกันตอนหน้าเปลี่ยนรัว ๆ
+    if (inviteWatching || halted) return; // กันตั้งนาฬิกาซ้อนกันตอนหน้าเปลี่ยนรัว ๆ
     if ((getValue<{ autoAcceptInvite?: boolean } | undefined>('settings') || {}).autoAcceptInvite === false) return;
     // ใน Studio ทำเฉพาะหน้าคำเชิญ ไม่ไล่กดปุ่มทุกหน้า
     if (location.hostname === 'studio.youtube.com' && !inviteUrlNow()) return;
@@ -255,6 +261,7 @@ export function createInviteWatcher(env: InviteEnv) {
     let seenFor = 0;
     // 180 วิ: ลิงก์คำเชิญมักเด้งผ่านหน้าเลือกบัญชี/ล็อกอินก่อน หน้าจริงจึงมาช้ากว่า 60 วิเดิม
     const stop = () => { clearInterval(timer); inviteWatching = false; };
+    stopVisit = stop;
     const finish = () => {
       visit.flushPending();
       stop();
@@ -268,6 +275,7 @@ export function createInviteWatcher(env: InviteEnv) {
         ? L(`ยอมรับคำเชิญให้แล้ว ${done} คลิป`, `Accepted ${done} collaboration requests`)
         : L('ยอมรับคำเชิญเรียบร้อย', 'Invitation accepted'));
       setValue(ACCEPT_ROUND_KEY, null);
+      env.onVisitEnd?.();
     };
     // คืน true ถ้าสั่งไปรอบถัดไปแล้ว
     function nextInviteRound() {
@@ -276,7 +284,10 @@ export function createInviteWatcher(env: InviteEnv) {
       if (!me || !inviter) return false;
       const prev = getValue<AcceptRound | null>(ACCEPT_ROUND_KEY, null);
       const n = (sameRound(prev, me, inviter) ? prev!.n : 0) + 1;
-      if (n > ACCEPT_ROUNDS) { setValue(ACCEPT_ROUND_KEY, null); say('reached the round limit — stopping'); return false; }
+      // an accept round that invited more videos than that needs a visit for each
+      const q = getValue<AcceptQueue | null>(INVITE_QUEUE_KEY, null);
+      const videos = q?.active && q.from === inviter ? q.items.find((i) => i.channel === me)?.videoIds.length ?? 0 : 0;
+      if (n > Math.max(ACCEPT_ROUNDS, videos + 5)) { setValue(ACCEPT_ROUND_KEY, null); say('reached the round limit — stopping'); return false; }
       setValue(ACCEPT_ROUND_KEY, { n, at: Date.now(), me, inviter });
       say(`accepted ${done}; reopening the invite link for the next request (round ${n})`);
       go(`${location.origin}/channel/${me}/collaboration/${inviter}`);
@@ -291,6 +302,7 @@ export function createInviteWatcher(env: InviteEnv) {
         // เงียบไป 3 นาทีโดยไม่มีอะไรเกิดขึ้น = หน้านี้ไม่มีคำเชิญให้ยอมรับ (เช่นยอมรับไปแล้ว
         // หรือเข้าผิดบัญชี) บอกไว้ใน console จะได้ไม่ต้องเดาว่าสคริปต์ทำงานไหม
         else say(`gave up — no collaboration request appeared in ${GIVE_UP}s (already accepted, or signed in as the wrong channel?)`);
+        env.onVisitEnd?.();
         return;
       }
       const empty = emptyList();
@@ -314,6 +326,7 @@ export function createInviteWatcher(env: InviteEnv) {
         visit.markCleared();
         stop();
         say('no new collaboration requests — finished');
+        env.onVisitEnd?.();
         return;
       }
 
@@ -429,11 +442,11 @@ export function createInviteWatcher(env: InviteEnv) {
       go(p.link);
     }, 1000);
   }
-  return { inviteUrlNow, watchInvite, armSpaPoll, switchThenOpen, openAfterSwitch };
+  return { inviteUrlNow, watchInvite, armSpaPoll, switchThenOpen, openAfterSwitch, halt };
 }
 
 // The storage keys these watchers read and write synchronously.
-export const INVITE_KEYS = ['settings', SWITCH_KEY, SWITCHED_KEY, ACCEPT_ROUND_KEY, INVITE_NEXT_KEY, INVITE_ACCEPTED_KEY];
+export const INVITE_KEYS = ['settings', SWITCH_KEY, SWITCHED_KEY, ACCEPT_ROUND_KEY, INVITE_NEXT_KEY, INVITE_ACCEPTED_KEY, INVITE_QUEUE_KEY];
 
 // The real page as an InviteEnv: the globals the userscript used, and a chrome.storage
 // mirror in place of GM_getValue / GM_setValue.

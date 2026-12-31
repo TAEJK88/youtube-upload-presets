@@ -116,7 +116,7 @@ What moves, and how:
 | Claimed-songs history | a CSV: userscript Copyright → Claimed songs → ⬇ CSV; extension Copyright → Claimed songs → ⬆ Import CSV. It keeps titles, artists, claimants, counts and the first channel, not which video was which: a later rescan can count a video twice. Up to 16 MB |
 | Claim scans, trim results, the trim list, Ads and Collab lists, Auto-pilot on/off | don't move: scan each channel again and turn Auto-pilot on again |
 | Videos waiting in the queue | don't move: upload them first, or add the files again |
-| The locked channel, the channels typed in the Collab box, where the round Studio button sits | don't move: set them again |
+| The locked channel, the saved channels in the Collab list, where the round Studio button sits | don't move: set them again |
 | "Copy from video" patterns (userscript v4.28.0) | don't move: the extension doesn't have that feature yet (see `CHANGELOG.md`) |
 
 Do the move **once, before you change anything in the extension**. An import replaces the
@@ -171,9 +171,9 @@ happen in the extension:
   landed on an error page;
 - the panel's own **Switch** (channel list) and **Apply to open window** buttons: one action
   each, when you press them;
-- a Collab run whose invites were all sent before the script appeared: when it ends, or when
-  you press Stop on it, it may still switch to your invited channel (only with "Auto-accept
-  channel permission invites" on).
+- a round that is already accepting Collab invites on your channels: the channel it is on is
+  still finished. It does not go on to the next channel, or back, until the script is off or you
+  press Stop.
 
 Turning the script off is the fix for all of these.
 
@@ -275,7 +275,7 @@ Turning the script off is the fix for all of these.
 | ประวัติเพลงที่เคยโดน claim | ใช้ไฟล์ CSV: ในสคริปต์ ลิขสิทธิ์ → เพลงที่เคยโดน → ⬇ CSV ในส่วนขยาย ลิขสิทธิ์ → เพลงที่เคยโดน → ⬆ นำเข้า CSV ไฟล์นี้เก็บชื่อเพลง ศิลปิน ผู้ถือสิทธิ์ จำนวนครั้ง และช่องแรก แต่ไม่เก็บว่าเป็นคลิปไหน ถ้าสแกนใหม่ทีหลัง คลิปเดียวกันอาจถูกนับสองครั้ง ไฟล์ใหญ่ได้ไม่เกิน 16 MB |
 | ผลสแกน claim ผลการตัด รายการที่เลือกไว้ตัด รายการโฆษณาและ Collab สถานะเปิด/ปิด Auto-pilot | ย้ายไม่ได้: สแกนแต่ละช่องใหม่ แล้วเปิด Auto-pilot ใหม่ |
 | คลิปที่รออยู่ในคิว | ย้ายไม่ได้: อัปให้เสร็จก่อน หรือใส่ไฟล์เข้าคิวใหม่ |
-| ช่องที่ล็อกไว้ ชื่อช่องที่พิมพ์ไว้ในหน้า Collab ตำแหน่งของปุ่มกลมใน Studio | ย้ายไม่ได้: ตั้งใหม่ |
+| ช่องที่ล็อกไว้ ช่องที่บันทึกไว้ในหน้า Collab ตำแหน่งของปุ่มกลมใน Studio | ย้ายไม่ได้: ตั้งใหม่ |
 | รูปแบบจาก "คัดลอกจากคลิป" (Copy from video, สคริปต์ 4.28.0) | ย้ายไม่ได้: ส่วนขยายยังไม่มีฟีเจอร์นี้ (ดู `CHANGELOG.md`) |
 
 ย้าย **ครั้งเดียว และย้ายก่อนจะแก้อะไรในส่วนขยาย** เพราะการนำเข้าจะเอาพรีเซ็ต การตั้งค่า
@@ -324,8 +324,8 @@ Turning the script off is the fix for all of these.
   และการรับไฟล์หลายไฟล์ที่เลือกจากหน้าต่างอัปโหลดของ Studio เอง
 - ในหน้าคำเชิญของ Studio: การกดรับคำเชิญ และการโหลดหน้าใหม่หลังสลับช่องแล้วเจอหน้า error
 - ปุ่มของแผงเอง คือ **สลับไปช่องนี้** ในรายชื่อช่อง และ **ใส่ลงหน้าต่างที่เปิดอยู่** (กดหนึ่งครั้ง ทำหนึ่งครั้ง)
-- งาน Collab ที่ส่งคำเชิญครบแล้วก่อนสคริปต์จะโผล่ขึ้นมา: ตอนงานจบหรือตอนกดหยุด
-  อาจยังสลับไปช่องที่ถูกเชิญ (เฉพาะเมื่อเปิด "กดยอมรับคำเชิญสิทธิ์ช่องให้อัตโนมัติ" ไว้)
+- รอบกดยอมรับคำเชิญ Collab ที่กำลังทำอยู่: ช่องที่เปิดอยู่ตอนนั้นยังทำต่อจนจบ
+  แต่จะไม่ไปช่องถัดไปหรือกลับช่องเดิมจนกว่าจะปิดสคริปต์หรือกดหยุด
 
 ทางแก้ของทุกข้อคือปิดสคริปต์
 
@@ -1094,16 +1094,22 @@ English. Write down pass or fail; items marked **record** ask for an observation
       on: … (Already on)" and its card says "✅ Turned on".
     - **↻ Recheck** with a list already there: when the new list opens, the ticks start again
       from the new list and the number on **💰 Turn on ads (N)** matches the ticked rows.
-66. **Collab in bulk.** **Collab** → type `@handle` (kept after reopening), pick videos, **🤝 Invite
-    (N videos)**:
+66. **Collab in bulk.** **Collab** → type `@handle` and press Enter (it becomes a chip, kept
+    after reopening), pick videos, **🤝 Invite (N videos)**:
     each video's edit page opens, the invite is sent and saved; "Invite links" lists the link with
-    **Copy**. If the handle is one of your own channels (in the channel list), the tab switches to
-    it and accepts (with "Auto-accept channel permission invites" on).
+    **Copy**. Then the tab switches to each invited channel that is your own (in the channel list),
+    accepts there, and comes back (with "Auto-accept channel permission invites" on).
+    - **Two of your own channels in one run. Record** the status card: "Accepting invites: channel
+      1 of 2", a line per channel, then "Invites accepted on 2 of 2 channels" back on the first
+      channel. Press **Stop** in a second run: nothing more is accepted and no channel switches.
+    - Start a run with a video waiting in the upload queue: the card says it waits for the queue.
+      Remove the video: the round goes on.
+    - Hide the tab during a round for more than five minutes. **Record** if it stops moving.
     - **Copy** puts the link on the clipboard and toasts "Copied …'s link". If Chrome refuses
       the clipboard, the toast is "Couldn't copy".
-    - Type a handle and close the side panel straight away, then open it again: the handle is
-      there. **Record** if the last letters are missing.
-    - **A large channel. Record** how typing in the handles box and ticking feel in the Collab
+    - After the update, channels invited before are chips already. Tap one to include or skip it,
+      × to forget it; close and reopen the side panel: the chips and the picks are the same.
+    - **A large channel. Record** how tapping chips and ticking feel in the Collab
       view on the channel with the most videos you have (see "Known behaviour, Phase 4b").
     - The switch to your own channel does not happen while the upload queue has work, here or
       in another tab.

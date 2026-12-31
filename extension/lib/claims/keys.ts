@@ -1,6 +1,6 @@
 // Where the copyright module keeps its data in chrome.storage.local: the userscript's keys,
 // unchanged (D19). Per channel `<name>:<channelId>` (chGet / chSet, user.js 4628–4629), and
-// four global ones. The tab lease `tabLock:<channelId>` (5053) moved to storage.session: the
+// five global ones. The tab lease `tabLock:<channelId>` (5053) moved to storage.session: the
 // background's worker lease (runner-lock claimWorker, D21).
 export const CH_KEYS = [
   'claimScan', 'adsScan', 'adsResults', 'adsRun', 'collabScan', 'collabResults', 'collabRun', 'collabLinks',
@@ -8,7 +8,7 @@ export const CH_KEYS = [
   'renameSet', 'renameRun', 'renameHistory',
 ] as const;
 export type ChKey = (typeof CH_KEYS)[number];
-export const GLOBAL_KEYS = ['cfg', 'songHistory', 'collabHandles', 'logOpen'] as const;
+export const GLOBAL_KEYS = ['cfg', 'songHistory', 'collabHandles', 'collabChannels', 'logOpen'] as const;
 export const CH_PREFIXES: string[] = CH_KEYS.map((k) => k + ':');
 
 export const chKey = (name: ChKey, ch: string) => `${name}:${ch}`;

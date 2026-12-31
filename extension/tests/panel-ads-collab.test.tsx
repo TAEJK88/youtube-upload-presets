@@ -193,6 +193,10 @@ describe('Ads view', () => {
 
 describe('Collab view', () => {
   const handles = () => screen.getByRole('textbox', { name: 'Channels to invite' }) as HTMLInputElement;
+  // the saved channels, and which are picked
+  const chips = () => Object.fromEntries([...document.querySelectorAll('[aria-label="Saved channels"] button[aria-pressed]')].map((b) => [b.textContent!.replace('✓', ''), b.getAttribute('aria-pressed') === 'true']));
+  const chipOf = (h: string) => screen.getByRole('button', { name: new RegExp(`^(✓ ?)?${h}$`) });
+  const enter = (text: string) => { fireEvent.change(handles(), { target: { value: text } }); fireEvent.keyDown(handles(), { key: 'Enter' }); };
 
   it('lists the videos unticked, with the stored handles, the invite links and past results', () => {
     renderPanel(<CollabView data={collabData({
@@ -204,7 +208,7 @@ describe('Collab view', () => {
     // Three steps in the order the work is done; the invite link's explanation sits with step 3.
     expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['1Channels to invite', '2Pick videos (0)', '3Send the invite link']);
     expect(screen.getByText(/^YouTube doesn't send the invite itself: .* covers every video\)$/)).toBeTruthy();
-    expect(handles().value).toBe('@a, @b');
+    expect(chips()).toEqual({ '@a': true, '@b': true });
     expect([box('Lofi Mix').checked, box('Jazz').checked]).toEqual([false, false]);
     expect(screen.getByText('@a: https://studio.youtube.com/invite/1')).toBeTruthy();
     expect(screen.getByText('✅ Invited @a')).toBeTruthy();
@@ -226,36 +230,67 @@ describe('Collab view', () => {
     expect(api.send).toHaveBeenCalledWith('claims:collab', { videoIds: ['x', 'y'], handles: ['@a', '@b'] });
   });
 
-  it('the handles are saved a moment after the typing stops, once', () => {
-    vi.useFakeTimers();
-    renderPanel(<CollabView data={collabData()} state={state} busy={false} idle />);
-    fireEvent.change(handles(), { target: { value: '@a' } });
-    vi.advanceTimersByTime(300);
-    fireEvent.change(handles(), { target: { value: '@ab' } });
-    vi.advanceTimersByTime(399);
-    expect(claimsWrite).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(claimsWrite).toHaveBeenCalledTimes(1);
-    expect(claimsWrite).toHaveBeenCalledWith({ op: 'set', key: 'collabHandles', value: '@ab' });
+  it('Enter saves a channel as a chip and picks it; a tap skips it; × forgets it', () => {
+    renderPanel(<CollabView data={collabData({ collabChannels: ['@Old'] })} state={state} busy={false} idle />);
+    expect(chips()).toEqual({ '@Old': false });
+    enter('new');
+    expect(chips()).toEqual({ '@Old': false, '@new': true });
+    expect(handles().value).toBe('');
+    expect(vi.mocked(claimsWrite).mock.calls).toEqual([[{ op: 'list', key: 'collabChannels', add: ['@new'] }], [{ op: 'set', key: 'collabHandles', value: '@new' }]]);
+    fireEvent.click(chipOf('@Old'));
+    expect(claimsWrite).toHaveBeenLastCalledWith({ op: 'set', key: 'collabHandles', value: '@new, @Old' });
+    fireEvent.click(chipOf('@new'));
+    expect(chips()).toEqual({ '@Old': true, '@new': false });
+    vi.mocked(claimsWrite).mockClear();
+    fireEvent.click(button('Forget @Old'));
+    expect(chips()).toEqual({ '@new': false });
+    expect(vi.mocked(claimsWrite).mock.calls.map(([op]) => op)).toEqual([expect.objectContaining({ op: 'list', key: 'collabChannels', del: expect.arrayContaining(['@Old']) }), { op: 'set', key: 'collabHandles', value: '' }]);
+    enter('@old'); // forgotten, then wanted again
+    expect(chips()).toMatchObject({ '@Old': true });
+    expect(claimsWrite).toHaveBeenCalledWith({ op: 'list', key: 'collabChannels', add: ['@old'] });
   });
 
-  it('handles the timer saved are not written again when the view closes', () => {
-    vi.useFakeTimers();
-    const r = renderPanel(<CollabView data={collabData()} state={state} busy={false} idle />);
-    fireEvent.change(handles(), { target: { value: '@a' } });
-    vi.advanceTimersByTime(400);
-    r.unmount();
-    expect(claimsWrite).toHaveBeenCalledTimes(1);
+  it('only the picked chips are invited, and a handle typed without Enter counts', () => {
+    const api = fakePanel();
+    renderPanel(<CollabView data={collabData({ collabChannels: ['@a', '@b', '@c'], collabHandles: '@c' })} state={state} busy={false} idle />, api);
+    fireEvent.click(box('Jazz'));
+    fireEvent.click(chipOf('@a'));
+    fireEvent.change(handles(), { target: { value: 'late' } });
+    fireEvent.click(button('🤝 Invite (1 videos)'));
+    expect(api.send).toHaveBeenCalledWith('claims:collab', { videoIds: ['y'], handles: ['@a', '@c', '@late'] });
   });
 
-  it('handles typed right before the side panel itself closes are saved (no React cleanup runs then)', () => {
-    vi.useFakeTimers();
-    renderPanel(<CollabView data={collabData()} state={state} busy={false} idle />);
-    fireEvent.change(handles(), { target: { value: '@gone' } });
-    window.dispatchEvent(new Event('pagehide'));
-    expect(claimsWrite).toHaveBeenCalledWith({ op: 'set', key: 'collabHandles', value: '@gone' });
-    vi.advanceTimersByTime(1000);
-    expect(claimsWrite).toHaveBeenCalledTimes(1);
+  it('a link typed instead of a handle is said, stays in the box and starts nothing', () => {
+    const api = fakePanel();
+    renderPanel(<CollabView data={collabData({ collabHandles: '@a' })} state={state} busy={false} idle />, api);
+    fireEvent.click(box('Jazz'));
+    fireEvent.change(handles(), { target: { value: 'https://youtube.com/@x' } });
+    fireEvent.click(button('🤝 Invite (1 videos)'));
+    expect(toast).toHaveBeenCalledWith('Not an @handle: https://youtube.com/@x');
+    expect(handles().value).toBe('https://youtube.com/@x');
+    expect(api.send).not.toHaveBeenCalled();
+  });
+
+  it('the open channel is never offered or invited, though the chips are shared', () => {
+    const api = fakePanel();
+    api.data!.channels = [{ id: 'UC1', name: 'Mine', avatar: '', handle: '@Mine' }] as never;
+    renderPanel(<CollabView data={collabData({ collabChannels: ['@mine', '@b'], collabHandles: '@mine, @b' })} state={state} busy={false} idle />, api);
+    expect(chips()).toEqual({ '@b': true });
+    enter('@mine');
+    expect(toast).toHaveBeenCalledWith('@Mine is this channel');
+    fireEvent.click(box('Jazz'));
+    fireEvent.click(button('🤝 Invite (1 videos)'));
+    expect(api.send).toHaveBeenCalledWith('claims:collab', { videoIds: ['y'], handles: ['@b'] });
+  });
+
+  it('at most 10 are picked; one more is saved, not picked', () => {
+    const ten = Array.from({ length: 10 }, (_, i) => `@c${i}`);
+    renderPanel(<CollabView data={collabData({ collabChannels: ten, collabHandles: ten.join(', ') })} state={state} busy={false} idle />);
+    enter('@more');
+    expect(chips()).toMatchObject({ '@c0': true, '@c9': true, '@more': false });
+    expect(toast).toHaveBeenCalledWith('At most 10 channels per run');
+    fireEvent.click(chipOf('@more'));
+    expect(chips()['@more']).toBe(false);
   });
 
   it('a newer scan under the open view (Reload list) starts with nothing ticked', () => {
@@ -268,22 +303,11 @@ describe('Collab view', () => {
     expect(button('🤝 Invite (0 videos)').disabled).toBe(true);
   });
 
-  it('handles typed right before the view closes are still saved', () => {
-    vi.useFakeTimers();
-    const r = renderPanel(<CollabView data={collabData()} state={state} busy={false} idle />);
-    fireEvent.change(handles(), { target: { value: '@late' } });
-    r.unmount();
-    expect(claimsWrite).toHaveBeenCalledWith({ op: 'set', key: 'collabHandles', value: '@late' });
-    vi.advanceTimersByTime(1000);
-    expect(claimsWrite).toHaveBeenCalledTimes(1);
-  });
-
   it('a handles write that fails is a failed save, not a tab that is not connected', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.mocked(claimsWrite).mockRejectedValue(new Error('boom'));
-    const r = renderPanel(<CollabView data={collabData()} state={state} busy={false} idle />);
-    fireEvent.change(handles(), { target: { value: '@a' } });
-    r.unmount();
+    renderPanel(<CollabView data={collabData()} state={state} busy={false} idle />);
+    enter('@a');
     await vi.waitFor(() => expect(toast).toHaveBeenCalledWith("Couldn't save (boom)", { id: 'save-failed' }));
     expect(toast).not.toHaveBeenCalledWith(RELOAD, expect.anything());
   });
