@@ -18,7 +18,7 @@ const CHANNELS = [
  * @param sep     separator Studio puts between the handle and the sub count
  * @param already handles already listed as collaborators
  */
-export function mockStudio({ save = 'ok', search = 'input', sep = ' · ', already = [] } = {}) {
+export function mockStudio({ save = 'ok', search = 'input', sep = ' · ', already = [], hideUntilFocusIn = false } = {}) {
   const doc = makeDocument();
   const truth = { selected: [], linksCreated: [], savedHandles: [], blockedSaveClicks: 0, cancelled: false };
   const el = (tag, attrs = {}, text) => {
@@ -60,6 +60,7 @@ export function mockStudio({ save = 'ok', search = 'input', sep = ' · ', alread
   (search === 'host' ? searchWrap : searchInput).setAttribute('id', 'search-input');
   searchWrap.append(searchInput);
   const results = el('div', { id: 'results' });
+  if (hideUntilFocusIn) results.hidden = true;
   const limit = el('div', { id: 'limit-reached-message' }, 'Invitation limit reached');
   limit.hidden = true;
   const saveBtn = ytBtn('save-button', 'Save');
@@ -95,6 +96,7 @@ export function mockStudio({ save = 'ok', search = 'input', sep = ' · ', alread
     }
   };
   searchInput.addEventListener('input', render);
+  if (hideUntilFocusIn) searchInput.addEventListener('focusin', () => { results.hidden = false; });
 
   createLink.querySelector('button').onclick = () => {
     const h = truth.selected[truth.selected.length - 1];

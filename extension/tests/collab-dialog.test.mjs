@@ -148,3 +148,27 @@ test('waits for Create link to enable in the manage dialog instead of failing on
   assert.equal(res.saved, true);
   assert.deepEqual(truth.savedHandles, ['@thaibeats']);
 });
+
+test('unfocused tab (Side Panel focus): dispatches focusin so hidden results become visible', async () => {
+  const { res, truth, outcome } = await invite({ save: 'ok', hideUntilFocusIn: true }, ['@thaibeats', '@lofiproducer']);
+  assert.deepEqual(res.links.map((x) => x.handle), ['@thaibeats', '@lofiproducer']);
+  assert.equal(res.saved, true);
+  assert.deepEqual(truth.savedHandles, ['@thaibeats', '@lofiproducer']);
+  assert.equal(outcome.state, 'done');
+});
+
+test('mid-search focusout: re-dispatches focusin when a matching option renders hidden', async () => {
+  const { doc, page, truth } = mockStudio({ save: 'ok', hideUntilFocusIn: true });
+  const results = doc.querySelector('#results');
+  const searchInput = doc.querySelector('#search-input');
+  let hidOnce = false;
+  // Simulate focusout hiding results right as input fires; waitFor must re-fire focusin to reveal them.
+  searchInput.addEventListener('input', () => {
+    if (!hidOnce && searchInput.value === '@thaibeats') { hidOnce = true; results.hidden = true; }
+  });
+  const api = makeInviter(doc);
+  const res = await api.inviteCollaborators(['@thaibeats'], page);
+  assert.deepEqual(res.links.map((x) => x.handle), ['@thaibeats']);
+  assert.equal(res.saved, true);
+  assert.deepEqual(truth.savedHandles, ['@thaibeats']);
+});

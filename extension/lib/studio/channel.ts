@@ -1,7 +1,7 @@
 import { L } from '../i18n';
 import { buildVars as buildVarsWith, type BuildOpts, type Vars } from '../template';
 import { SEL } from './sel';
-import { settings } from './state';
+import { load, settings } from './state';
 
 // ytcfg lives in the page's MAIN world. The content script copies what the page code needs into
 // `cfg` (refreshCfg) so getChannel() stays synchronous, as in the userscript: CHANNEL_ID for
@@ -32,6 +32,18 @@ export interface Channel { id: string; name: string; avatar: string; handle: str
 function getChannel(): Channel {
   const W = mainWorld;
   const id = (location.pathname.match(/\/channel\/(UC[\w-]{10,})/) || [])[1] || (W.ytcfg && W.ytcfg.get('CHANNEL_ID')) || '';
+  // On /video/<id>/… or /playlist/<id>/…, the navigation drawer's #entity-name is the video or
+  // playlist title ("Your video"), not the channel name — fall back to what we already know for id.
+  if (/^\/(video|playlist)\//.test(location.pathname)) {
+    const saved = id ? load<Channel[]>('channels', []).find((x) => x.id === id) : undefined;
+    const topAvatar = document.querySelector<HTMLImageElement>('#avatar-btn img');
+    return {
+      id,
+      name: saved?.name || '',
+      avatar: saved?.avatar || (topAvatar && topAvatar.src ? topAvatar.src : ''),
+      handle: saved?.handle || '',
+    };
+  }
   const nameEl = document.querySelector(SEL.channelName);
   const imgEl = document.querySelector<HTMLImageElement>(
     SEL.channelAvatar

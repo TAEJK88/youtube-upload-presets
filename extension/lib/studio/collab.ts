@@ -11,9 +11,23 @@ import { TXT } from './txt';
 // YouTube ไม่ส่งคำเชิญให้เอง ต้องส่งลิงก์ให้อีกฝ่ายเปิดแล้วกดยอมรับ (ลิงก์ใช้ได้หลังกด Save)
 // พิมพ์ลงช่องค้นหาของหน้าต่างเชิญ — ใช้ execCommand เหมือน typeInto เพราะ Polymer ไม่รับรู้
 // การ set .value ตรง ๆ แต่ไม่กด Enter (Enter จะไปเลือกผลลัพธ์แถวแรกซึ่งอาจเป็นช่องผิด)
+const focusEvent = (type: 'focus' | 'focusin', bubbles: boolean) =>
+  typeof FocusEvent === 'function'
+    ? new FocusEvent(type, { bubbles, composed: true })
+    : new Event(type, { bubbles, composed: true });
+
+function focusSearch(input: HTMLInputElement): void {
+  input.focus();
+  // When the Chrome side panel or another tab holds focus, input.focus() does not fire
+  // focusin; ytcp-channel-picker-search-bar keeps isInputInFocus=false and hides
+  // #channel-results-container even after matching results arrive.
+  input.dispatchEvent(focusEvent('focus', false));
+  input.dispatchEvent(focusEvent('focusin', true));
+}
+
 async function typeSearch(input: HTMLInputElement, text: string): Promise<void> {
   if (!text && !input.value) return;
-  input.focus();
+  focusSearch(input);
   input.select?.();
   document.execCommand('selectAll', false, null as unknown as string);
   if (text) document.execCommand('insertText', false, text);
@@ -56,8 +70,13 @@ async function inviteCollaborators(handles: string[], dlg: Element | null = getD
     if (!input) { res.errors.push(L(`${handle}: ไม่พบช่องค้นหาในหน้าต่างเชิญ`, `${handle}: search box not found in the invite dialog`)); break; }
     await typeSearch(input, '');     // ล้างคำค้นเดิมก่อน ไม่งั้นแถวของ handle ก่อนหน้ายังค้างอยู่
     await typeSearch(input, handle);
-    const row = await waitFor(() => [...cd.querySelectorAll<HTMLElement>(SEL.collabOption)].find((r) =>
-      isVisible(r) && collabRowMatches(r.querySelector(SEL.collabChannelInfo)?.textContent, handle)), 8000);
+    const row = await waitFor(() => {
+      const match = [...cd.querySelectorAll<HTMLElement>(SEL.collabOption)].find((r) =>
+        collabRowMatches(r.querySelector(SEL.collabChannelInfo)?.textContent, handle));
+      if (!match) return null;
+      if (!isVisible(match) && input.value === handle) focusSearch(input);
+      return isVisible(match) ? match : null;
+    }, 8000);
     if (!row) {
       const limit = isVisible(cd.querySelector(SEL.collabLimitReached));
       res.errors.push(limit ? L(`${handle}: เชิญครบจำนวนสูงสุดแล้ว`, `${handle}: invitation limit reached`) : L(`${handle}: ไม่พบช่องนี้`, `${handle}: channel not found`));

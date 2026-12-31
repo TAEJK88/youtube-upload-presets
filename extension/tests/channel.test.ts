@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildVars, cachedCfg, channelProblem, getChannel, refreshCfg, resetCfg } from '../lib/studio/channel';
-import { settings } from '../lib/studio/state';
+import { save, settings } from '../lib/studio/state';
 // @ts-expect-error -- untyped test helper shared with the ported DOM tests
 import { makeDocument } from './fake-dom.mjs';
 
@@ -29,6 +29,7 @@ function page(pathname: string, drawer?: { name: string; handle: string; avatar:
 
 afterEach(() => {
   resetCfg();
+  save('channels', []);
   settings.year = '';
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -50,6 +51,19 @@ describe('getChannel', () => {
     expect(cachedCfg('INNERTUBE_CONTEXT')).toBe('UCfromytcfg12345');
     await refreshCfg(async () => { throw new Error('getCfg: timed out after 10000 ms'); });
     expect(getChannel().id).toBe('UCfromytcfg12345');
+  });
+
+  it('on /video/<id>/edit does not read the video title from #entity-name as the channel name', async () => {
+    save('channels', [{ id: 'UCblxd1234567890', name: 'BLXD', avatar: 'https://yt3/blxd.jpg', handle: '@blxdofficial' }]);
+    page('/video/TScrK0N3cTQ/edit', { name: 'TrapSoul Mix | Full Mix', handle: '', avatar: 'https://i.ytimg.com/thumb.jpg' });
+    await refreshCfg(async () => ({ CHANNEL_ID: 'UCblxd1234567890' }));
+    expect(getChannel()).toEqual({ id: 'UCblxd1234567890', name: 'BLXD', avatar: 'https://yt3/blxd.jpg', handle: '@blxdofficial' });
+  });
+
+  it('on /video/<id>/edit returns an empty name when the channel is not saved yet', async () => {
+    page('/video/TScrK0N3cTQ/edit', { name: 'TrapSoul Mix | Full Mix', handle: '', avatar: 'https://i.ytimg.com/thumb.jpg' });
+    await refreshCfg(async () => ({ CHANNEL_ID: 'UCunseen12345678' }));
+    expect(getChannel()).toEqual({ id: 'UCunseen12345678', name: '', avatar: '', handle: '' });
   });
 });
 
