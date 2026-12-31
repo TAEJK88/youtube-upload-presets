@@ -35,7 +35,7 @@ export interface AcceptRun {
   tick(): Promise<void>;
   current(): AcceptQueue | null; // the round that is on, in any tab
   mine(): boolean; // …and this tab drives it
-  away(): boolean; // it has left its first channel: no tab may start an upload until it is over
+  away(): boolean; // it is moving through the channels: no tab may start an upload
   stop(): boolean; // true: a round was on
   forgetStop(): void; // accepting is asked for again
 }
@@ -44,6 +44,7 @@ export const noAcceptRun: AcceptRun = { start() {}, tick: async () => {}, curren
 export function createAcceptRun(env: InviteEnv, deps: AcceptDeps): AcceptRun {
   let driving = false;
   let token = '';
+  let unknownSince = 0;
   try { token = env.session?.getItem(TAB_KEY) ?? ''; } catch { /* storage refused: this tab drives no round after a page load */ }
   // The driving page itself is the sign of life: after the computer slept it goes on, however old the
   // beat. A page that loads needs a fresh one (a tab restored the next day does not resume a round).
@@ -62,7 +63,7 @@ export function createAcceptRun(env: InviteEnv, deps: AcceptDeps): AcceptRun {
     env.setValue(SWITCH_KEY, null);
   };
   const setItem = (q: AcceptQueue, at: number, state: AcceptItem['state']) =>
-    write({ ...q, at: Date.now(), items: q.items.map((x, i) => (i === at ? { ...x, state } : x)) });
+    write({ ...q, at: Date.now(), away: q.away || state === 'switching', items: q.items.map((x, i) => (i === at ? { ...x, state } : x)) });
   const end = (q: AcceptQueue) => {
     driving = false; // over, not stopped: this page may still accept a link opened by hand
     const over = { ...q, active: false };
@@ -79,9 +80,17 @@ export function createAcceptRun(env: InviteEnv, deps: AcceptDeps): AcceptRun {
 
   async function leave(): Promise<void> {
     const here = deps.here();
-    if (here === 'unknown') return;
     const now = own();
+    if (here === 'unknown') {
+      // Studio is still loading; a page that never says its channel must not keep the round (and uploads) waiting
+      if (now && Date.now() - (unknownSince ||= Date.now()) > SWITCH_LIMIT) end(now);
+      return;
+    }
+    unknownSince = 0;
     if (now && !now.items.some((i) => i.state === 'pending') && (here === now.from || !now.home.handle)) return end(now);
+    // A switch that failed left it on the first channel: a video waiting there may be uploaded, or the
+    // round would wait for an upload that nobody may start.
+    if (now?.away && here === now.from) write({ ...now, away: false });
     if (!(await deps.mayLeave())) return;
     const q = own(); // a Stop may have landed while the lock was asked for
     if (!q || q.returning || q.items.some(inFlight)) return;
@@ -93,7 +102,7 @@ export function createAcceptRun(env: InviteEnv, deps: AcceptDeps): AcceptRun {
       else deps.switchTo({ handle: it.handle, name: it.name }, it.link);
       return;
     }
-    write({ ...q, returning: true, at: Date.now() });
+    write({ ...q, returning: true, away: true, at: Date.now() });
     deps.switchTo(q.home, `${HOME}/channel/${q.from}`);
   }
 
@@ -112,7 +121,7 @@ export function createAcceptRun(env: InviteEnv, deps: AcceptDeps): AcceptRun {
       env.setValue(INVITE_STOP_KEY, null); // an earlier Stop does not hold this round's pages back
       const now = Date.now();
       driving = true;
-      write({ token, started: now, at: now, beat: now, active: true, returning: false, from, home, items: items.map((i) => ({ ...i, state: 'pending' as const })) });
+      write({ token, started: now, at: now, beat: now, active: true, returning: false, away: false, from, home, items: items.map((i) => ({ ...i, state: 'pending' as const })) });
     },
     async tick() {
       const q = own();
@@ -150,10 +159,7 @@ export function createAcceptRun(env: InviteEnv, deps: AcceptDeps): AcceptRun {
     },
     current: read,
     mine: () => !!own(),
-    away() {
-      const q = read();
-      return !!q && (q.returning || q.items.some((i) => i.state !== 'pending'));
-    },
+    away: () => !!read()?.away,
     forgetStop: () => env.setValue(INVITE_STOP_KEY, null),
     stop() {
       const q = read();
@@ -178,10 +184,11 @@ export function leaveStuckSwitcher(env: InviteEnv): void {
   const steady = env.steadyInterval ?? env.setInterval;
   const waiting = () => {
     const q = env.getValue<AcceptQueue | null>(INVITE_QUEUE_KEY, null);
-    return acceptFresh(q) && (q.returning || q.items.some((i) => i.state === 'switching')) ? q : null;
+    return q?.active && env.getValue<AcceptStop | null>(INVITE_STOP_KEY, null)?.token !== q.token
+      && (q.returning || q.items.some((i) => i.state === 'switching')) ? q : null;
   };
   const first = waiting();
-  if (!first) return;
+  if (!first || !acceptFresh(first)) return;
   let noted = '';
   try { noted = env.session?.getItem(TAB_KEY) ?? ''; } catch { /* storage refused */ }
   const onSwitcher = /^\/(account|channel_switcher)/.test(env.location.pathname) && !!env.getValue(SWITCH_KEY, null);
@@ -190,6 +197,8 @@ export function leaveStuckSwitcher(env: InviteEnv): void {
   const timer = steady(() => {
     const q = waiting();
     if (!q || q.token !== first.token || q.at !== first.at) return void env.clearInterval(timer);
+    // the sign of life here too, so a computer that slept on this page still finds its round
+    if (Date.now() - q.beat > BEAT_EVERY) env.setValue(INVITE_QUEUE_KEY, { ...q, beat: Date.now() });
     if (Date.now() - q.at < SWITCHER_LIMIT) return;
     env.clearInterval(timer);
     env.setValue(INVITE_NEXT_KEY, null);

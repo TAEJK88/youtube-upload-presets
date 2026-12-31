@@ -753,7 +753,7 @@ const switchToChannel: typeof switcher = (t, next) => {
   const acceptDeps: Omit<AcceptDeps, 'visitEnded' | 'halt'> = {
     here: () => currentChannel(),
     switchTo: (t, next) => switchToChannel(t, next),
-    mayLeave: async () => !userscriptHere() && !acceptBlocked() && !scanning && !adsScanning && !collabScanning && claimLock(),
+    mayLeave: async () => !userscriptHere() && !acceptBlocked() && !scanning && !adsScanning && !collabScanning && (await claimLock()) && !acceptBlocked(), // an upload may have started while the lock was asked for
     ended: (q) => {
       const ok = q.items.filter((i) => i.state === 'done').length;
       const left = q.items.filter((i) => i.state !== 'done').map((i) => i.handle).join(', ');

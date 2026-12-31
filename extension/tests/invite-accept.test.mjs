@@ -179,6 +179,15 @@ test('a page of a stopped round that was still loading accepts nothing; later, o
   assert.deepEqual(visit(stop(Date.now() - 5000, me)), []);
   assert.deepEqual(visit(stop(Date.now() - 61000, me)), ['Video A']);
   assert.deepEqual(visit(stop(Date.now() - 5000, 'UCother')), ['Video A']);
+  // pressed when the watcher runs already and the round's driver does not yet
+  const store = {};
+  let polls = 0;
+  const late = run({ titles: ['Video A'], skipList: true }, 40, new Proxy(store, {
+    has: (t, k) => k === 'inviteAcceptStop' || k in t,
+    get: (t, k) => (k === 'inviteAcceptStop' ? (++polls > 3 ? stop(Date.now(), me).inviteAcceptStop : null) : t[k]),
+  }));
+  assert.deepEqual(late.truth.accepted, []);
+  assert.equal(late.alive, false);
 });
 
 test('halt: nothing more is accepted on the page', () => {

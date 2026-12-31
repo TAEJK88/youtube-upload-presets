@@ -179,7 +179,16 @@ export default defineContentScript({
     // channel, so tabs on other channels keep saving (runner-lock CHANNEL_KEY). askLock rejects when
     // the message fails (watchLockLifecycle tells that from a refusal); acquireLock says no.
     // Not while an accept round is moving through the channels: the switch would cut the upload off.
-    const askLock = async () => !accept.away() && sendMessage('runner:acquire', { job: 'queue', channel: queueChannel() }).then((ok) => (ok && setOtherTabRuns(false), ok));
+    const askLock = async () => {
+      if (accept.away()) return false;
+      const ok = await sendMessage('runner:acquire', { job: 'queue', channel: queueChannel() });
+      if (ok && accept.away()) { // it left meanwhile
+        releaseLock();
+        return false;
+      }
+      if (ok) setOtherTabRuns(false);
+      return ok;
+    };
     const acquireLock = () => askLock().catch((e) => (console.error('[ytup] runner lock', e), false));
     setRunnerLock({
       acquire: acquireLock,
@@ -293,7 +302,7 @@ export default defineContentScript({
       doc: document,
       items: () => queue,
       canWrite: () => !otherTabRunning() && !tornDown() && !abortedRun(),
-      canResume: () => !running && !uploadDialogOpen() && !userscriptHere() && document.visibilityState === 'visible',
+      canResume: () => !running && !accept.away() && !uploadDialogOpen() && !userscriptHere() && document.visibilityState === 'visible',
       changed: (it) => ui.item(it),
       getFile: (it) => getQueueFile(it.id, it.src),
       path: () => location.pathname,

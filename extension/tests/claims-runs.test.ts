@@ -208,7 +208,7 @@ describe('Collab run', () => {
 
   it('while a round is on: its card shows, and no other job starts', () => {
     const q: AcceptQueue = {
-      token: 't', started: 1, at: 1, beat: 1, active: true, returning: false, from: CH, home: { handle: '@home', name: 'Home' },
+      token: 't', started: 1, at: 1, beat: 1, active: true, returning: false, away: true, from: CH, home: { handle: '@home', name: 'Home' },
       items: [{ handle: '@a', name: 'A', channel: ID('a'), link: '', videoIds: [], state: 'done' }, { handle: '@b', name: 'B', channel: ID('b'), link: '', videoIds: [], state: 'accepting' }],
     };
     round({ current: () => q });

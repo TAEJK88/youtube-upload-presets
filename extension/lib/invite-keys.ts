@@ -31,5 +31,6 @@ export interface AcceptItem {
 }
 export interface AcceptQueue {
   token: string; started: number; at: number; beat: number; active: boolean; returning: boolean;
+  away: boolean; // not (or no longer) on its first channel: uploads wait until it is over
   from: string; home: { handle: string; name: string }; items: AcceptItem[];
 }

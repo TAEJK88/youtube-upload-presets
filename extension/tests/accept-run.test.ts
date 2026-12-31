@@ -241,6 +241,34 @@ describe('accept round', () => {
     expect(b.tab()(studio(HOME)).run.away()).toBe(true);
   });
 
+  it('a failed first switch lets a video waiting on the first channel upload, then goes on', async () => {
+    const b = browser();
+    let free = true;
+    const p = b.tab()(studio(HOME), { mayLeave: async () => free });
+    p.run.start([item('@a', A), item('@b', B)], HOME, { handle: '@home', name: 'Home' });
+    await p.run.tick();
+    expect(p.run.away()).toBe(true);
+    free = false; // a video was added to this channel's queue meanwhile
+    await pass(p.run, 140_000);
+    expect(b.states()).toEqual(['failed', 'pending']);
+    expect(p.run.away()).toBe(false); // else that upload could never start, nor the round go on
+    free = true;
+    await p.run.tick();
+    expect(b.states()).toEqual(['failed', 'switching']);
+    expect(p.run.away()).toBe(true);
+  });
+
+  it('ends when Studio never says which channel this is', async () => {
+    const b = browser();
+    const load = b.tab();
+    load(studio(HOME)).run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    const blank = load('https://studio.youtube.com/');
+    await pass(blank.run, 100_000);
+    expect(b.ended).not.toHaveBeenCalled();
+    await pass(blank.run, 40_000);
+    expect(b.ended).toHaveBeenCalledTimes(1);
+  });
+
   it('another tab sees the round but never drives it', async () => {
     const b = browser();
     b.tab()(studio(HOME)).run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
@@ -331,6 +359,22 @@ describe('the channel switcher that does not switch', () => {
     expect(b.states()).toEqual(['failed', 'pending']);
     expect(b.q().active).toBe(true);
     expect(b.store.pendingChannelSwitch).toBe(null);
+  });
+
+  it('the computer slept on the switcher: back to Studio, where the round goes on', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(studio(HOME));
+    p.run.start([item('@a', A), item('@b', B)], HOME, { handle: '@home', name: 'Home' });
+    await p.run.tick();
+    b.store.pendingChannelSwitch = { at: Date.now(), next: studio(A), handle: '@a' };
+    const www = load(SWITCHER);
+    leaveStuckSwitcher(www.env);
+    vi.setSystemTime(Date.now() + 3_600_000);
+    www.poll();
+    expect(www.nav).toEqual(['https://studio.youtube.com/']);
+    await load(studio(HOME)).run.tick();
+    expect(b.states()).toEqual(['failed', 'switching']);
   });
 
   it('leaves a switcher page alone that is not the round\'s', async () => {

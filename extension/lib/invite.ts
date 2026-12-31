@@ -166,10 +166,15 @@ export function createInviteWatcher(env: InviteEnv) {
     if ((getValue<{ autoAcceptInvite?: boolean } | undefined>('settings') || {}).autoAcceptInvite === false) return;
     // ใน Studio ทำเฉพาะหน้าคำเชิญ ไม่ไล่กดปุ่มทุกหน้า
     if (location.hostname === 'studio.youtube.com' && !inviteUrlNow()) return;
-    // An accept round was stopped while this page of it was still loading.
-    const stopped = getValue<AcceptStop | null>(INVITE_STOP_KEY, null);
-    const channel = (location.pathname.match(/\/channel\/(UC[\w-]{10,})/) || [])[1];
-    if (stopped && Date.now() - stopped.at < STOP_HOLDS && channel && stopped.channels.includes(channel)) return halt();
+    // An accept round was stopped while this page of it was still loading (asked again on every poll:
+    // the round's own driver starts later than this watcher).
+    const stopped = () => {
+      const s = getValue<AcceptStop | null>(INVITE_STOP_KEY, null);
+      const channel = (location.pathname.match(/\/channel\/(UC[\w-]{10,})/) || [])[1];
+      return !!s && Math.abs(Date.now() - s.at) < STOP_HOLDS && // (the clock may be set back)
+        !!channel && s.channels.includes(channel);
+    };
+    if (stopped()) return;
     inviteWatching = true;
     // "ไม่ได้เฝ้า" กับ "เฝ้าแล้วแต่ไม่เจอปุ่ม" หน้าตาเหมือนกันหมดจากข้างนอก — log ไว้ให้แยกออก
     // "[ytup]" ส่งบรรทัดเหล่านี้เข้า debug log ด้วย (P5-invite-settle)
@@ -299,6 +304,7 @@ export function createInviteWatcher(env: InviteEnv) {
       return true;
     }
     const timer = steady(() => {
+      if (stopped()) return stop();
       syncIds();
       if (++tries > GIVE_UP) {
         visit.gaveUp(done);
