@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Studio's answers, as the userscript read them */
+import { noAcceptRun, type AcceptDeps, type AcceptRun } from '../accept-run';
 import { inviteOutcome, parseHandles } from '../collab';
 import { L, locale } from '../i18n';
 import { PROTOCOL } from '../messages';
@@ -15,7 +16,8 @@ import { USERSCRIPT_HERE, userscriptHere } from '../studio/userscript-here';
 import { parseTracks } from '../template';
 import type { RenameRow } from '../rename-titles';
 import { tracklistAt } from '../tracklist';
-import { inviteeOf } from '../panel/collab-pending';
+import type { AcceptItem, AcceptQueue } from '../invite-keys';
+import { inviteeOf, invitedHandles } from '../panel/collab-pending';
 import { claimInfo, DEFAULTS, privacyOf, short, songNorm } from './core';
 import { count, flushClaims, load, save, write } from './store';
 import type {
@@ -195,7 +197,13 @@ async function claimLock(): Promise<boolean> {
 // …or, while the Tampermonkey userscript is in the page, that the wait is for it (Phase 5 call 7).
 const lockWait = () => (userscriptHere() ? `⏸ ${USERSCRIPT_HERE()}` : L('⏸ รอแท็บ Studio อื่นทำงานเสร็จก่อน (ต้องเปลี่ยนหน้า)', '⏸ Waiting for another Studio tab to finish (page change needed)'));
 const runActive = () => [getRun(), getAdsRun(), getCollabRun(), getReschedRun(), getRenameRun()].some((r) => !!(r && r.active));
-const holdsRun = () => lockMine && runActive();
+const holdsRun = () => lockMine && (runActive() || acceptRun.mine());
+// The accept round (lib/accept-run.ts): set by the content script; none until then, and in tests.
+let acceptRun: AcceptRun = noAcceptRun;
+export const setAcceptRun = (r: AcceptRun | null) => { acceptRun = r ?? noAcceptRun; };
+// Leaving the channel the round started on drops the files of videos still waiting in its queue, so
+// it waits for those too; on the invited channels only an upload that runs is in the way.
+const acceptBlocked = () => otherTabRunning() || (acceptRun.current()?.from === currentChannel() ? uploadBusy() : uploadRunning());
 // After each tick: let the job go once no run needs this tab any more, and also while its run
 // can only wait for the upload queue. The lock is one for all Studio tabs: held by a waiting run
 // it would keep every other tab from starting the queue or a copyright job (and the queue it
@@ -211,6 +219,7 @@ function settleLock(): void {
   if (trimBusy || adsBusy || collabBusy || reschedBusy || renameBusy || trimStarting) return;
   if (currentChannel() !== 'unknown') unknownSince = 0;
   else if (Date.now() - (unknownSince ||= Date.now()) < UNKNOWN_HOLD_MS) return;
+  if (acceptRun.mine() && !acceptBlocked()) return;
   // Reschedule and Rename alone go by a running upload only (videos waiting in the list don't count, 11b).
   const onlyResched = (!!getReschedRun()?.active || !!getRenameRun()?.active) && ![getRun(), getAdsRun(), getCollabRun()].some((r) => r && r.active);
   if (runActive() && !(onlyResched ? uploadRunning() : uploadBusy())) return;
@@ -523,7 +532,7 @@ const switchToChannel: typeof switcher = (t, next) => {
       (except !== 'ads' && (adsBusy || !!(ar && ar.active))) ||
       (except !== 'collab' && (collabBusy || !!(cr && cr.active))) ||
       (except !== 'reschedule' && (reschedBusy || !!(rr && rr.active))) ||
-      (except !== 'rename' && (renameBusy || !!(nr && nr.active)));
+      (except !== 'rename' && (renameBusy || !!(nr && nr.active))) || !!acceptRun.current();
   }
   function startAdsRun(rows: { videoId: string; video: string }[]) {
     if (otherJobBusy('ads')) { log(L('ยังมีงานตัดลิขสิทธิ์/Collab อยู่ — รอให้เสร็จหรือกดหยุดก่อนแล้วค่อยเปิดโฆษณา', 'A trim/Collab job is still running — wait for it or press Stop before turning on ads'), 'warn'); return; }
@@ -696,7 +705,7 @@ const switchToChannel: typeof switcher = (t, next) => {
     log(L(`🤝 กำลังเชิญ ${handles.join(', ')} ใน ${rows.length} คลิป`, `🤝 Inviting ${handles.join(', ')} to ${rows.length} videos`), 'ok');
     collabStep();
   }
-  function stopCollabRun(reason = L('เชิญเสร็จ', 'Invites finished')) {
+  function stopCollabRun(reason = L('เชิญเสร็จ', 'Invites finished'), accept = true) {
     const run = getCollabRun();
     if (!run || !run.active) return;
     run.active = false;
@@ -708,7 +717,7 @@ const switchToChannel: typeof switcher = (t, next) => {
     const summary = [L(`สำเร็จ ${done}`, `Done ${done}`), failed ? L(`ไม่สำเร็จ ${failed}`, `Failed ${failed}`) : '', left ? L(`ยังไม่ได้ทำ ${left}`, `Not done ${left}`) : ''].filter(Boolean).join(' · ');
     log(`${reason}: ${summary}`, 'ok');
     flash(reason, summary + L(' · อย่าลืมส่งลิงก์คำเชิญให้อีกฝ่าย (ปุ่ม 🤝 Collab)', ' · Remember to send the invite link (🤝 Collab button)'), failed ? 'err' : 'ok', 15000);
-    if (done) chainAcceptInvites(run.handles);
+    if (done && accept) chainAcceptInvites(run);
   }
 
   // เชิญเสร็จแล้วงานยังไม่จบ — ลิงก์คำเชิญต้องมีคนเปิดและกดยอมรับ ถ้าช่องที่ถูกเชิญ
@@ -720,25 +729,59 @@ const switchToChannel: typeof switcher = (t, next) => {
     const id = inviteeOf(link);
     return mine.find((c) => (c.handle && c.handle.toLowerCase() === low) || (id && c.id === id));
   };
-  function chainAcceptInvites(runHandles?: string[]) {
+  // Every invited channel that is the user's own, in the run's order; the round also visits one that
+  // was "already added", as an earlier invite to it may still wait.
+  function chainAcceptInvites(run: Run) {
     if (settings.autoAcceptInvite === false) return;
-    const all = Object.entries(collabLinks());
-    if (!all.length) return;
-    // Prefer the handles from the run that just finished, so an older collabLink on this channel
-    // doesn't hijack the switch when inviting a different own channel.
-    const want = new Set((runHandles || []).map((h) => h.toLowerCase()));
-    const ordered = want.size ? [...all.filter(([h]) => want.has(h.toLowerCase())), ...all.filter(([h]) => !want.has(h.toLowerCase()))] : all;
-    // เลือกเฉพาะช่องที่อยู่ในรายการช่องของเราเอง — ช่องคนอื่นเราสลับไปไม่ได้อยู่แล้ว
-    const target = ordered
-      .map(([handle, link]) => ({ handle, link, chan: ownChannelFor(handle, link) }))
-      .find((x) => x.chan && x.chan.id !== currentChannel());
-    if (!target) return;
-    if (uploadBusy()) {
-      log(L('คิวอัปโหลดยังวิ่งอยู่ — ยังไม่สลับช่องไปกดยอมรับคำเชิญ', 'Upload queue is running — not switching channels to accept the invite yet'), 'warn');
-      return;
+    const links = Object.entries(collabLinks());
+    const here = currentChannel();
+    const items: Omit<AcceptItem, 'state'>[] = [];
+    for (const handle of run.handles ?? []) {
+      const low = handle.toLowerCase();
+      const link = links.find(([h]) => h.toLowerCase() === low)?.[1];
+      const chan = link ? ownChannelFor(handle, link) : undefined;
+      if (!link || !chan || chan.id === here || items.some((i) => i.channel === chan.id)) continue;
+      const videoIds = run.items.filter((i) => invitedHandles({ state: i.state, msg: i.msg, date: '' }).some((h) => h.toLowerCase() === low)).map((i) => i.videoId);
+      items.push({ handle, name: chan.name, channel: chan.id, link, videoIds });
     }
-    log(L(`สลับไปช่อง ${target.handle} เพื่อกดยอมรับคำเชิญ…`, `Switching to ${target.handle} to accept the invite…`), 'ok');
-    switchToChannel({ handle: target.handle, name: target.chan!.name }, target.link);
+    if (!items.length) return;
+    const mine = loadState<{ id: string; name: string; handle?: string }[]>('channels', []).find((c) => c.id === here);
+    log(L(`🤝 จะไปกดยอมรับคำเชิญให้ทีละช่อง: ${items.map((i) => i.handle).join(', ')}`, `🤝 Accepting the invites on each channel: ${items.map((i) => i.handle).join(', ')}`), 'ok');
+    acceptRun.start(items, here, { handle: getChannel().handle || mine?.handle || '', name: channelName() });
+  }
+  // What the round asks this module (the content script adds the invite watcher's part).
+  const acceptDeps: Omit<AcceptDeps, 'visitEnded' | 'halt'> = {
+    here: () => currentChannel(),
+    switchTo: (t, next) => switchToChannel(t, next),
+    mayLeave: async () => !userscriptHere() && !acceptBlocked() && !scanning && !adsScanning && !collabScanning && (await claimLock()) && !acceptBlocked(), // an upload may have started while the lock was asked for
+    ended: (q) => {
+      const ok = q.items.filter((i) => i.state === 'done').length;
+      const left = q.items.filter((i) => i.state !== 'done').map((i) => i.handle).join(', ');
+      const title = L(`ยอมรับคำเชิญแล้ว ${ok} จาก ${q.items.length} ช่อง`, `Invites accepted on ${ok} of ${q.items.length} channels`);
+      const detail = [
+        left ? L(`ยังไม่ยืนยันว่ารับครบ: ${left} · กด "ไปกดยอมรับ" ในหน้า Collab เพื่อลองอีกครั้ง`, `Not confirmed: ${left} · press "Accept now" in the Collab list to try again`) : '',
+        q.from !== currentChannel() ? L(`กลับไปช่อง ${q.home.name} ไม่ได้ — สลับกลับเอง`, `Couldn't go back to ${q.home.name} — switch back yourself`) : '',
+      ].filter(Boolean).join('\n');
+      log([title, detail].filter(Boolean).join(' · '), left ? 'warn' : 'ok');
+      flash(title, detail, left ? 'err' : 'ok', 15000);
+    },
+  };
+  const ACCEPT_LINE: Record<AcceptItem['state'], (h: string) => string> = {
+    pending: (h) => L(`• ${h} รอคิว`, `• ${h} next`),
+    switching: (h) => L(`⏳ ${h} กำลังสลับช่อง…`, `⏳ ${h} switching…`),
+    accepting: (h) => L(`⏳ ${h} กำลังกดยอมรับ…`, `⏳ ${h} accepting…`),
+    done: (h) => L(`🤝 ${h} ยอมรับแล้ว`, `🤝 ${h} accepted`),
+    failed: (h) => L(`⚠️ ${h} ยังไม่ยืนยัน`, `⚠️ ${h} not confirmed`),
+  };
+  function acceptStatus(q: AcceptQueue): ClaimsStatus {
+    const n = q.items.length;
+    const fin = q.items.filter((i) => i.state === 'done' || i.state === 'failed').length;
+    const wait = !q.returning && !q.items.some((i) => i.state === 'switching' || i.state === 'accepting') && acceptBlocked();
+    return {
+      icon: '🤝', kind: wait ? 'wait' : 'busy', progress: fin / n,
+      title: q.returning || fin === n ? L(`ยอมรับครบแล้ว กำลังกลับไป ${q.home.name}`, `Going back to ${q.home.name}`) : L(`กำลังยอมรับคำเชิญ ช่อง ${fin + 1} จาก ${n}`, `Accepting invites: channel ${fin + 1} of ${n}`),
+      detail: [wait ? L('⏸ รอคิวอัปโหลดเสร็จก่อน — อัปหรือลบคลิปที่ยังรออยู่ในคิวออก', '⏸ Waiting for the upload queue to finish — upload or remove the videos still waiting in the queue') : '', ...q.items.map((i) => ACCEPT_LINE[i.state](i.handle))].filter(Boolean).join('\n'),
+    };
   }
   function setCollabResult(item: RunItem, state: string, msg: string) {
     chMerge('collabResults', { [item.videoId]: { state, msg, date: new Date().toISOString() } });
@@ -798,7 +841,7 @@ const switchToChannel: typeof switcher = (t, next) => {
       if (dirty) {
         // Never navigate away from unsaved changes: "Leave site?" would hold the next page.
         const why = L(`${item.video} มีการแก้ไขที่ยังไม่บันทึกใน Studio — ตรวจที่นั่น`, `${item.video} has unsaved changes in Studio, check it there`);
-        if (getCollabRun()?.active) stopCollabRun(why);
+        if (getCollabRun()?.active) stopCollabRun(why, false); // nor to accept: the round changes pages
         else log(why, 'err');
         collabBusy = false;
         return;
@@ -1408,6 +1451,8 @@ const switchToChannel: typeof switcher = (t, next) => {
   };
   function computeStatus(): ClaimsStatus {
     const run = getRun();
+    const around = acceptRun.current();
+    if (around) return acceptStatus(around);
     if (collabScanning) return { icon: '🤝', kind: 'busy', title: L('กำลังอ่านรายการคลิปสำหรับ Collab', 'Reading videos for Collab'), detail: (scanProg || {} as Partial<ScanProg>).label || '', progress: null };
     if (scanning || adsScanning) {
       const p = scanProg || { label: L('กำลังเริ่ม…', 'Starting…') } as ScanProg;
@@ -1491,13 +1536,14 @@ const switchToChannel: typeof switcher = (t, next) => {
     const nrun = getRenameRun();
     const adsRunning = !!(arun && arun.active) || !!(crun && crun.active) || !!(rrun && rrun.active) || !!(nrun && nrun.active);
     // งานที่ต้องเปลี่ยนหน้า (ตัด / เปิดโฆษณา / Collab) รอจนคิวอัปโหลดว่าง และไม่เปลี่ยนหน้าระหว่างที่แท็บนี้กำลังสแกน
-    const canNavigate = !uploadBusy() && !scanning && !adsScanning && !collabScanning;
+    const accepting = !!acceptRun.current(); // the tab is on its way through the invited channels: no other job moves it
+    const canNavigate = !accepting && !uploadBusy() && !scanning && !adsScanning && !collabScanning;
     // Reschedule goes by a running upload only (videos waiting in the list don't count), and never
     // waits for one to start again by itself later: it ends.
     const reschedOnly = (!!(rrun && rrun.active) || !!(nrun && nrun.active)) && !(crun && crun.active);
     if (reschedOnly && uploadRunning() && !reschedBusy && rrun && rrun.active) stopRescheduleRun(UPLOAD_RUNNING());
     if (reschedOnly && uploadRunning() && !renameBusy && nrun && nrun.active) stopRenameRun(UPLOAD_RUNNING());
-    const mayGo = reschedOnly ? !uploadRunning() && !scanning && !adsScanning && !collabScanning : canNavigate;
+    const mayGo = reschedOnly ? !accepting && !uploadRunning() && !scanning && !adsScanning && !collabScanning : canNavigate;
     if (ready && mayGo && adsRunning && !running2 && !adsBusy && !collabBusy && !reschedBusy && !renameBusy && !trimBusy && !trimStarting) {
       trimStarting = true;
       setTimeout(() => { trimStarting = false; crun && crun.active ? collabStep() : rrun && rrun.active ? reschedStep() : nrun && nrun.active ? renameStep() : adsStep(); }, 2500);
@@ -1620,6 +1666,7 @@ export function collabFromPanel(d: unknown): void {
   const scan = chGet<{ rows: { videoId: string; video: string }[] } | null>('collabScan', null);
   const rows = (scan ? scan.rows : []).filter((r) => (v.videoIds as string[]).includes(r.videoId));
   if (!rows.length) return notInScan();
+  if (acceptRun.current()) return stillRunning(L('กำลังกดยอมรับคำเชิญชุดก่อนอยู่ — รอให้เสร็จหรือกดหยุดก่อน', 'Still accepting the previous invites — wait for it to finish or press Stop first'));
   if (getCollabRun()?.active) return stillRunning(L('ยังเชิญชุดก่อนไม่เสร็จ — รอให้เสร็จหรือกดหยุดก่อน', 'Previous invites are still running — wait for them to finish or press Stop first'));
   startCollabRun(rows, v.handles);
 }
@@ -1634,6 +1681,7 @@ export function acceptInvitesFromPanel(handle: unknown): void {
   // A switch, or opening the link, leaves this page: not in the middle of a run on it.
   if (otherJobBusy('')) return log(L('ยังมีงานตัดลิขสิทธิ์/โฆษณา/Collab อยู่ — รอให้เสร็จหรือกดหยุดก่อนแล้วค่อยไปกดยอมรับคำเชิญ', 'A trim/ads/Collab job is still running — wait for it or press Stop before accepting the invite'), 'warn');
   if (uploadBusy()) return log(L('คิวอัปโหลดยังวิ่งอยู่ — ยังไม่สลับช่องไปกดยอมรับคำเชิญ', 'Upload queue is running — not switching channels to accept the invite yet'), 'warn');
+  acceptRun.forgetStop(); // a Stop just before must not hold this back
   // Already on the invited channel: no switch, the link opens here.
   if (chan.id === currentChannel()) {
     log(L(`เปิดลิงก์คำเชิญของ ${handle}…`, `Opening ${handle}'s invite link…`), 'ok');
@@ -1648,7 +1696,8 @@ export function stopAll(): void {
   stopGen++;
   stopTrimRun(L('คุณกดหยุด', 'You stopped it'), true);
   stopAdsRun(L('คุณกดหยุด', 'You stopped it'));
-  stopCollabRun(L('คุณกดหยุด', 'You stopped it'));
+  stopCollabRun(L('คุณกดหยุด', 'You stopped it'), false);
+  if (acceptRun.stop()) log(L('หยุดกดยอมรับคำเชิญแล้ว', 'Stopped accepting the invites'), 'ok');
   stopRescheduleRun(L('คุณกดหยุด', 'You stopped it'));
   stopRenameRun(L('คุณกดหยุด', 'You stopped it'));
   renderStatus();
@@ -1715,7 +1764,7 @@ export function claimsState(): ClaimsState {
     uploadBusy: uploadBusy(),
     status: computeStatus(),
     counts: getCounts(),
-    busyRun: active(getRun()) || active(getAdsRun()) || active(getCollabRun()) || active(getReschedRun()) || active(getRenameRun()),
+    busyRun: active(getRun()) || active(getAdsRun()) || active(getCollabRun()) || active(getReschedRun()) || active(getRenameRun()) || !!acceptRun.current(),
     busyScan: scanning || adsScanning || collabScanning,
     waiting: fuCount(),
     workerHere,
@@ -1747,6 +1796,6 @@ export {
   getRun, setRun, getAdsRun, setAdsRun, getCollabRun, setCollabRun, collabLinks, fuGet, fuSet, fuCount, fuBusy, fuNext,
   getAP, setAP, apBusy, trimStage, adsStage, collabStage, workerHere, setTrimStage, setAdsStage, setCollabStage, flash, dur,
   computeStatus, log, startRescheduleRun, reschedStep, reschedStage, renameStep, stopRenameRun,
-  visible, findText, isDisabled, otherJobBusy, startAdsRun, stopAdsRun, setAdsResult, adsIsOn, adsStep, adsOne, startCollabRun, stopCollabRun, chainAcceptInvites, setCollabResult,
+  visible, findText, isDisabled, otherJobBusy, startAdsRun, stopAdsRun, setAdsResult, adsIsOn, adsStep, adsOne, startCollabRun, stopCollabRun, acceptDeps, setCollabResult,
   collabStep, setResult, startTrimRun, stopTrimRun, fuHas, fuAdd, fuOnResult, fuCheck, apPick, apCycle, installConfirmWatch, findConfirmDialog, deepAll, approveConfirm, trimStep, closeDialogs, pickRow, trimOne, tick,
 };

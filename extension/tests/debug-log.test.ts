@@ -231,6 +231,6 @@ describe('the debugLog key and the rest of the extension', () => {
     await browser.storage.local.set({ schemaVersion: 4, presets: [{ id: 'a', label: 'A' }], [DEBUG_LOG_KEY]: [] });
     await runMigrations();
     expect((await browser.storage.local.get('schemaVersion')).schemaVersion).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(5);
+    expect(SCHEMA_VERSION).toBe(6);
   });
 });

@@ -1,8 +1,9 @@
 import '@/lib/debug-capture/studio'; // FIRST: the debug page shows what goes wrong below
 import { stopOnInvalidated } from '@/lib/content-lifecycle';
+import { createAcceptRun } from '@/lib/accept-run';
 import { createChannelSwitch } from '@/lib/channel-switch';
 import {
-  acceptInvitesFromPanel, adsFromPanel, autopilotDue, claimsState, collabFromPanel, initClaimsLock, installBackGuard, installConfirmWatch, setCfgRefresh, setChannelSwitcher, setClaimsLock,
+  acceptDeps, acceptInvitesFromPanel, adsFromPanel, autopilotDue, claimsState, collabFromPanel, initClaimsLock, installBackGuard, installConfirmWatch, setCfgRefresh, setAcceptRun, setChannelSwitcher, setClaimsLock,
   setClaimsUi, stopAll, trimFromPanel,
 } from '@/lib/claims/claims';
 import { createClaimsPage } from '@/lib/claims/page';
@@ -67,10 +68,12 @@ export default defineContentScript({
       clearInterval: (id) => clearInterval(id),
       setTimeout: (fn, ms) => ctx.setTimeout(fn, ms),
     }, flushClaims);
-    const sw = createChannelSwitch(env);
+    // its polls keep pace in a hidden tab too: a round goes on there
+    const sw = createChannelSwitch({ ...env, setInterval: env.steadyInterval! });
     sw.watchChannelSwitcher();
     sw.recoverAfterSwitch();
-    const invite = createInviteWatcher(env);
+    let visitEnded = false;
+    const invite = createInviteWatcher({ ...env, onVisitEnd: () => { visitEnded = true; } });
     invite.watchInvite();
     invite.armSpaPoll();
     invite.openAfterSwitch();
@@ -142,6 +145,11 @@ export default defineContentScript({
     stop.add(() => setCfgRefresh(async () => {}));
     // An invite link as the destination: the channel's page first, then the link (P5-invite-two-step).
     setChannelSwitcher((t, next) => invite.switchThenOpen(sw, t, next));
+    // Accepting on every invited channel in turn (lib/accept-run.ts); its poll keeps pace in a hidden tab.
+    const accept = createAcceptRun(env, { ...acceptDeps, visitEnded: () => visitEnded, halt: () => invite.halt() });
+    setAcceptRun(accept);
+    stop.add(() => setAcceptRun(null));
+    env.steadyInterval!(() => void accept.tick().catch((e) => console.error('[ytup] accept round', e)), 1000);
     stop.add(installConfirmWatch());
     // A run asked from the panel is refused with the reason while the userscript is there.
     const unlessUserscript = <T,>(run: () => T) => (userscriptHere() ? void ui.toast(USERSCRIPT_HERE()) : run());
@@ -170,7 +178,17 @@ export default defineContentScript({
     // The lock is ours: whatever the cached flag says, no other tab runs. It is asked with this tab's
     // channel, so tabs on other channels keep saving (runner-lock CHANNEL_KEY). askLock rejects when
     // the message fails (watchLockLifecycle tells that from a refusal); acquireLock says no.
-    const askLock = () => sendMessage('runner:acquire', { job: 'queue', channel: queueChannel() }).then((ok) => (ok && setOtherTabRuns(false), ok));
+    // Not while an accept round is moving through the channels: the switch would cut the upload off.
+    const askLock = async () => {
+      if (accept.away()) return false;
+      const ok = await sendMessage('runner:acquire', { job: 'queue', channel: queueChannel() });
+      if (ok && accept.away()) { // it left meanwhile
+        releaseLock();
+        return false;
+      }
+      if (ok) setOtherTabRuns(false);
+      return ok;
+    };
     const acquireLock = () => askLock().catch((e) => (console.error('[ytup] runner lock', e), false));
     setRunnerLock({
       acquire: acquireLock,
@@ -284,7 +302,7 @@ export default defineContentScript({
       doc: document,
       items: () => queue,
       canWrite: () => !otherTabRunning() && !tornDown() && !abortedRun(),
-      canResume: () => !running && !uploadDialogOpen() && !userscriptHere() && document.visibilityState === 'visible',
+      canResume: () => !running && !accept.away() && !uploadDialogOpen() && !userscriptHere() && document.visibilityState === 'visible',
       changed: (it) => ui.item(it),
       getFile: (it) => getQueueFile(it.id, it.src),
       path: () => location.pathname,

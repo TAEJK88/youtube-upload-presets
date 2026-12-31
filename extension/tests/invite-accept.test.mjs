@@ -5,16 +5,18 @@ import { mockInvitePage } from './mock-invite.mjs';
 
 // harness.mjs evaluated watchInvite with these globals swapped for fakes and armed it
 // once; the module takes them as env instead. Its settings read always saw {}.
-function makeWatcher(doc, win, store = {}) {
-  const { watchInvite } = createInviteWatcher({
+function makeWatcher(doc, win, store = {}, over = {}) {
+  const { watchInvite, halt } = createInviteWatcher({
     document: doc, location: win.location, getComputedStyle: win.getComputedStyle,
     setInterval: win.setInterval, clearInterval: win.clearInterval,
     setTimeout: () => 0, // the note's auto-remove timer would keep node alive
     console: win.console,
     getValue: (k, d) => (k === 'settings' ? {} : (k in store ? store[k] : d)),
     setValue: (k, v) => { store[k] = v; },
+    onVisitEnd: over.onVisitEnd,
   });
   watchInvite();
+  if (over.haltAt) halt();
   return watchInvite;
 }
 
@@ -40,7 +42,7 @@ function fakeClock(pump) {
   return { win, tick, restore, alive: () => timers.some((t) => !t.dead) };
 }
 
-function run(opts, ticks = 40, store = {}) {
+function run(opts, ticks = 40, store = {}, over = {}) {
   const page = mockInvitePage(opts);
   const clock = fakeClock(page.truth.pump);
   Object.assign(page.win, { setInterval: clock.win.setInterval, clearInterval: clock.win.clearInterval });
@@ -51,7 +53,7 @@ function run(opts, ticks = 40, store = {}) {
   page.win.location._href = 'https://studio.youtube.com' + page.win.location.pathname;
   page.nav = nav;
   page.store = store;
-  const watchInvite = makeWatcher(page.doc, page.win, store);
+  const watchInvite = makeWatcher(page.doc, page.win, store, over);
   try {
     watchInvite();
     clock.tick(ticks);
@@ -149,6 +151,49 @@ test('the round limit stops the loop', () => {
   const r = run({ titles: ['Video A'], skipList: true }, 40, store);
   assert.deepEqual(r.nav, [], 'must not reopen the link once the limit is reached');
   assert.equal(store.inviteAcceptRound, null);
+});
+
+test('an accept round with more videos than the limit goes on until each had its visit', () => {
+  const me = 'UCcpMHMjwVRDTH1Bg7DWeYvA', inviter = 'UCSd21ggmlMhbvaMT5IGxajA';
+  const round = (n) => ({
+    inviteAcceptRound: { n, at: Date.now(), me, inviter },
+    inviteAcceptQueue: { active: true, from: inviter, items: [{ channel: me, videoIds: Array.from({ length: 20 }, (_, i) => 'v' + i) }] },
+  });
+  assert.equal(run({ titles: ['Video A'], skipList: true }, 40, round(15)).nav.length, 1);
+  assert.deepEqual(run({ titles: ['Video A'], skipList: true }, 40, round(25)).nav, [], 'still bounded');
+});
+
+test('the end of a visit is told once, and not while the link is opened again', () => {
+  let ends = 0;
+  const onVisitEnd = () => { ends++; };
+  run({ titles: ['Video A'], skipList: true }, 40, {}, { onVisitEnd });
+  assert.equal(ends, 0, 'reopening for the next request');
+  run({ titles: [] }, 185, {}, { onVisitEnd });
+  assert.equal(ends, 1, 'gave up: nothing to accept');
+});
+
+test('a page of a stopped round that was still loading accepts nothing; later, or on another channel, it does', () => {
+  const stop = (at, channel) => ({ inviteAcceptStop: { token: 't', at, from: 'x', channels: [channel] } });
+  const me = 'UCcpMHMjwVRDTH1Bg7DWeYvA';
+  const visit = (store) => run({ titles: ['Video A'], skipList: true }, 40, store).truth.accepted;
+  assert.deepEqual(visit(stop(Date.now() - 5000, me)), []);
+  assert.deepEqual(visit(stop(Date.now() - 61000, me)), ['Video A']);
+  assert.deepEqual(visit(stop(Date.now() - 5000, 'UCother')), ['Video A']);
+  // pressed when the watcher runs already and the round's driver does not yet
+  const store = {};
+  let polls = 0;
+  const late = run({ titles: ['Video A'], skipList: true }, 40, new Proxy(store, {
+    has: (t, k) => k === 'inviteAcceptStop' || k in t,
+    get: (t, k) => (k === 'inviteAcceptStop' ? (++polls > 3 ? stop(Date.now(), me).inviteAcceptStop : null) : t[k]),
+  }));
+  assert.deepEqual(late.truth.accepted, []);
+  assert.equal(late.alive, false);
+});
+
+test('halt: nothing more is accepted on the page', () => {
+  const r = run({ titles: ['Video A', 'Video B'] }, 40, {}, { haltAt: 1 });
+  assert.deepEqual(r.truth.accepted, []);
+  assert.equal(r.alive, false);
 });
 
 test('a visit that accepts nothing does not reopen the link', () => {

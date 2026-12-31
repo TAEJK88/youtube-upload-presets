@@ -103,7 +103,7 @@ export function isClaimsOp(v: unknown): v is ClaimsOp {
   switch (v.op) {
     case 'set': return true; // no value: it was undefined before JSON, a removal
     case 'merge': return MERGE.has(name) && isObj(v.entries) && Object.keys(v.entries).every((k) => !PROTO.has(k));
-    case 'list': return name === 'trimQueue' && (v.add === undefined || strs(v.add)) && (v.del === undefined || strs(v.del));
+    case 'list': return (name === 'trimQueue' || name === 'collabChannels') && (v.add === undefined || strs(v.add)) && (v.del === undefined || strs(v.del));
     case 'runItem': return RUNS.has(name) && (v.by === 'key' || v.by === 'videoId') && typeof v.id === 'string'
       && typeof v.state === 'string' && typeof v.msg === 'string' && (v.onlyActive === undefined || typeof v.onlyActive === 'boolean');
   }

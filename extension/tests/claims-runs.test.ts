@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClaimsOp } from '../lib/claims/ops';
+import type { AcceptRun } from '../lib/accept-run';
+import type { AcceptQueue } from '../lib/invite-keys';
 import { createClaimsPage } from '../lib/claims/page';
 import { load, useMemoryClaims } from '../lib/claims/store';
 import type { ClaimsState } from '../lib/claims/types';
@@ -152,55 +154,84 @@ describe('Collab run', () => {
   };
   beforeEach(() => saveState('channels', [{ id: 'UCother', name: 'Me 2', avatar: '', handle: '@me2' }]));
 
-  it('ends by switching to your own invited channel to accept it', () => {
-    const sw = vi.fn();
-    C.setChannelSwitcher(sw);
+  // The round itself (switches, visits, the way back) is tests/accept-run.test.ts; here: what it is given.
+  const round = (over: Partial<AcceptRun> = {}) => {
+    const start = vi.fn<AcceptRun['start']>();
+    const r = { tick: async () => {}, current: () => null, mine: () => false, away: () => false, forgetStop() {}, stop: vi.fn(() => false), ...over, start };
+    C.setAcceptRun(r);
     settings.autoAcceptInvite = true;
+    return r;
+  };
+  afterEach(() => C.setAcceptRun(null));
+  const ID = (n: string) => `UC${n}00000000000000000`.slice(0, 24);
+  const linkTo = (id: string) => `https://studio.youtube.com/channel/${id}/collaboration/${CH}`;
+
+  it('ends by accepting on every invited channel that is yours, in the order they were picked', () => {
+    const r = round();
+    const [one, two, old] = [ID('one'), ID('two'), ID('old')];
+    useMemoryClaims({
+      [`collabScan:${CH}`]: { date: '', total: 2, rows: [{ videoId: 'v', video: 'V' }, { videoId: 'w', video: 'W' }] },
+      [`collabLinks:${CH}`]: { '@old': linkTo(old), '@two': linkTo(two), '@stranger': linkTo(ID('str')), '@One': linkTo(one) },
+    }, async (op) => void ops.push(op));
+    // @one is known by its channel id only: no @handle stored yet
+    saveState('channels', [{ id: old, name: 'Old', avatar: '', handle: '@old' }, { id: two, name: 'Two', avatar: '', handle: '@two' }, { id: one, name: 'One', avatar: '', handle: '' }, { id: CH, name: 'Home', avatar: '', handle: '@home' }]);
+    C.setClaimsLock(noLock);
+    C.collabFromPanel({ videoIds: ['v', 'w'], handles: ['@one', '@stranger', '@two'] });
+    C.setCollabResult({ videoId: 'v', video: 'V', state: 'pending', msg: '' }, 'done', 'Invited @one, @stranger, @two');
+    C.setCollabResult({ videoId: 'w', video: 'W', state: 'pending', msg: '' }, 'done', 'Invited @one · Already added @two');
+    C.stopCollabRun();
+    expect(r.start).toHaveBeenCalledTimes(1);
+    expect(r.start.mock.calls[0]!.slice(0, 2)).toEqual([[
+      { handle: '@one', name: 'One', channel: one, link: linkTo(one), videoIds: ['v', 'w'] },
+      { handle: '@two', name: 'Two', channel: two, link: linkTo(two), videoIds: ['v'] },
+    ], CH]);
+    expect(r.start.mock.calls[0]![2]).toMatchObject({ handle: '@home' });
+  });
+
+  it('no round with auto-accept off, with only other people\'s channels, or when Stop ends the run', () => {
+    const r = round();
+    settings.autoAcceptInvite = false;
     finish();
-    expect(sw).toHaveBeenCalledWith({ handle: '@me2', name: 'Me 2' }, 'https://www.youtube.com/x');
+    settings.autoAcceptInvite = true;
+    saveState('channels', []);
+    finish();
+    saveState('channels', [{ id: 'UCother', name: 'Me 2', avatar: '', handle: '@me2' }]);
+    C.setClaimsLock(noLock);
+    C.collabFromPanel({ videoIds: ['v'], handles: ['@me2'] });
+    C.setCollabResult({ videoId: 'v', video: 'V', state: 'pending', msg: '' }, 'done', 'Invited @me2');
+    C.stopAll();
+    expect(r.start).not.toHaveBeenCalled();
+    expect(r.stop).toHaveBeenCalled();
+    finish();
+    expect(r.start).toHaveBeenCalledTimes(1);
   });
 
-  it('prefers the handle from the run that just finished over older stored collabLinks', () => {
-    const sw = vi.fn();
-    C.setChannelSwitcher(sw);
-    settings.autoAcceptInvite = true;
-    useMemoryClaims({
-      [`collabScan:${CH}`]: { date: '', total: 1, rows: [{ videoId: 'v', video: 'V' }] },
-      [`collabLinks:${CH}`]: {
-        '@oldchan': 'https://studio.youtube.com/channel/UColdchan0000000000000/collaboration/' + CH,
-        '@newchan': 'https://studio.youtube.com/channel/UCnewchan0000000000000/collaboration/' + CH,
-      },
-    }, async (op) => void ops.push(op));
-    saveState('channels', [
-      { id: 'UColdchan0000000000000', name: 'Old', avatar: '', handle: '@oldchan' },
-      { id: 'UCnewchan0000000000000', name: 'New', avatar: '', handle: '@newchan' },
-    ]);
+  it('while a round is on: its card shows, and no other job starts', () => {
+    const q: AcceptQueue = {
+      token: 't', started: 1, at: 1, beat: 1, active: true, returning: false, away: true, from: CH, home: { handle: '@home', name: 'Home' },
+      items: [{ handle: '@a', name: 'A', channel: ID('a'), link: '', videoIds: [], state: 'done' }, { handle: '@b', name: 'B', channel: ID('b'), link: '', videoIds: [], state: 'accepting' }],
+    };
+    round({ current: () => q });
+    expect(C.computeStatus()).toMatchObject({ kind: 'busy', title: 'Accepting invites: channel 2 of 2', detail: '🤝 @a accepted\n⏳ @b accepting…', progress: 0.5 });
+    expect(C.claimsState().busyRun).toBe(true);
     C.setClaimsLock(noLock);
-    C.collabFromPanel({ videoIds: ['v'], handles: ['@newchan'] });
-    C.setCollabResult({ videoId: 'v', video: 'V', state: 'pending', msg: '' }, 'done', 'ok');
-    C.stopCollabRun();
-    expect(sw).toHaveBeenCalledWith(
-      { handle: '@newchan', name: 'New' },
-      'https://studio.youtube.com/channel/UCnewchan0000000000000/collaboration/' + CH,
-    );
+    C.collabFromPanel({ videoIds: ['v'], handles: ['@me2'] });
+    expect(load(`collabRun:${CH}`, null)).toBe(null);
+    expect(ui.toast).toHaveBeenCalledWith('Still accepting the previous invites — wait for it to finish or press Stop first');
   });
 
-  it('matches your own channel by invitee channel ID even when its @handle was not stored yet', () => {
-    const sw = vi.fn();
-    C.setChannelSwitcher(sw);
-    settings.autoAcceptInvite = true;
-    const targetId = 'UCtarget00000000000000';
-    const link = `https://studio.youtube.com/channel/${targetId}/collaboration/${CH}`;
-    useMemoryClaims({
-      [`collabScan:${CH}`]: { date: '', total: 1, rows: [{ videoId: 'v', video: 'V' }] },
-      [`collabLinks:${CH}`]: { '@target': link },
-    }, async (op) => void ops.push(op));
-    saveState('channels', [{ id: targetId, name: 'Target Channel', avatar: '', handle: '' }]);
-    C.setClaimsLock(noLock);
-    C.collabFromPanel({ videoIds: ['v'], handles: ['@target'] });
-    C.setCollabResult({ videoId: 'v', video: 'V', state: 'pending', msg: '' }, 'done', 'ok');
-    C.stopCollabRun();
-    expect(sw).toHaveBeenCalledWith({ handle: '@target', name: 'Target Channel' }, link);
+  it('the round leaves this channel only when no video waits or uploads, and never under another tab\'s upload', async () => {
+    const from = (ch: string) => round({ current: () => ({ from: ch, items: [] }) as unknown as AcceptQueue });
+    from(CH);
+    C.setClaimsLock({ worker: async () => true, acquire: async () => true, release: vi.fn(), holds: async () => false });
+    expect(await C.acceptDeps.mayLeave()).toBe(true);
+    Q.queue.push({ id: 'q', status: 'pending' } as Q.QueueItem);
+    expect(await C.acceptDeps.mayLeave()).toBe(false);
+    from(ID('else')); // on an invited channel: its own waiting list does not hold the round
+    expect(await C.acceptDeps.mayLeave()).toBe(true);
+    Q.setOtherTabRuns(true);
+    expect(await C.acceptDeps.mayLeave()).toBe(false);
+    Q.setOtherTabRuns(false);
   });
 
   it('claims:acceptInvites switches to the requested channel (or opens directly when already on it)', () => {
@@ -212,31 +243,6 @@ describe('Collab run', () => {
     saveState('channels', [{ id: targetId, name: 'Target Channel', avatar: '', handle: '' }]);
     C.acceptInvitesFromPanel('@target');
     expect(sw).toHaveBeenCalledWith({ handle: '@target', name: 'Target Channel' }, link);
-  });
-
-  it('not with auto-accept off, nor while the upload queue has work', () => {
-    const sw = vi.fn();
-    C.setChannelSwitcher(sw);
-    settings.autoAcceptInvite = false;
-    finish();
-    settings.autoAcceptInvite = true;
-    Q.queue.push({ id: 'q', status: 'pending' } as Q.QueueItem); // uploadBusy()
-    finish();
-    expect(sw).not.toHaveBeenCalled();
-  });
-
-  // Safety m4: uploadBusy() leaves a queue running in another tab to that tab; the switch is for
-  // every Studio tab, so it does not happen under that upload either.
-  it('nor while another Studio tab is uploading', () => {
-    const sw = vi.fn();
-    C.setChannelSwitcher(sw);
-    settings.autoAcceptInvite = true;
-    ui.log.mockClear();
-    Q.setOtherTabRuns(true);
-    finish();
-    Q.setOtherTabRuns(false);
-    expect(sw).not.toHaveBeenCalled();
-    expect(ui.log.mock.calls).toContainEqual(['Upload queue is running — not switching channels to accept the invite yet', 'warn']);
   });
 
   it('a refused lock: the Collab step waits and says why', async () => {

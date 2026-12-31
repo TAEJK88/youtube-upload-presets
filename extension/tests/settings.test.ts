@@ -56,6 +56,6 @@ describe('settings', () => {
     await runMigrations();
     const got = await browser.storage.local.get(['settings', 'schemaVersion']);
     expect(got.settings).toEqual({ delay: 7 });
-    expect(got.schemaVersion).toBe(5);
+    expect(got.schemaVersion).toBe(6);
   });
 });

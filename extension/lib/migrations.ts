@@ -1,3 +1,5 @@
+import { browser } from 'wxt/browser';
+import { seedChannels } from './collab-channels';
 import { defaultPresets, type Preset } from './presets';
 import { load, save } from './storage';
 
@@ -54,6 +56,12 @@ export const MIGRATIONS: Migration[] = [
       if (!('glass' in s) && !('glassV2' in s)) return;
       const { glass: _glass, glassV2: _glassV2, ...rest } = s;
       await save('settings', rest);
+    },
+  },
+  { // 6: channels invited before become the Collab list's saved channels
+    async run() {
+      if ((await load<unknown>('collabChannels', undefined)) !== undefined) return;
+      await save('collabChannels', seedChannels(await browser.storage.local.get(null)));
     },
   },
 ];
