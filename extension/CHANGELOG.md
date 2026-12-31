@@ -3,8 +3,24 @@
 The version is `version` in `package.json` (the manifest's version). A release is the tag
 `v<version>` on GitHub with the zip attached.
 
-## Unreleased
+## 5.2.7 — 2026-12-31
 
+Collaboration invites are more reliable end to end, and you can pick videos for Collab directly
+from Studio's Content table. To update, follow README, "Update"; the extension ID stays
+`cllefnlbgkbdnmifojjflfcpholhniio`, so presets, settings and history stay.
+
+- **Pick Collab videos from Studio's selection bar.** In Studio's Content → Videos list, tick
+  uploaded videos and press **🤝 Collab (N)** in Studio's bulk bar (after "More actions"). The
+  side panel opens straight to Tools → Collab with those videos loaded and pre-ticked; drafts
+  are skipped with a notice.
+- **Two-step invite acceptance & panel tracking.** Accepting invites on another channel now
+  switches to the target channel first and opens the invite link after landing, using a
+  background-safe timer so unfocused tabs keep moving. Tools → Collab shows which invited
+  videos are still waiting and offers an **Accept now** button per invite link.
+- **Reliable invite & error-dialog handling.** Sending invites waits cleanly for Studio's
+  collaborator picker and Save state; accepting invites avoids double-clicking slow live
+  accepts, stops immediately on "No new requests yet", and dismisses covering "Oops, something
+  went wrong." error dialogs cleanly.
 - **Rename** in the Tools tab gives a channel's uploads new titles from your own patterns. Write
   one pattern per line; each video draws one line, and `{a|b|c}` in a line draws one option per
   video, so the titles don't all read the same. `{title}` is the current title; `{artists}`,
