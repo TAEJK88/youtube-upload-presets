@@ -3,7 +3,11 @@
 The version is `version` in `package.json` (the manifest's version). A release is the tag
 `v<version>` on GitHub with the zip attached.
 
-## Unreleased
+## 5.2.8 — 2026-12-31
+
+Collab remembers your channels and accepts the invites on all of them. To update, follow README,
+"Update"; the extension ID stays `cllefnlbgkbdnmifojjflfcpholhniio`, so presets, settings and
+history stay. This release also brings everything under 5.2.7, which was not published.
 
 - **Saved channels in Collab.** The channels you invite are chips now: type an @handle and press
   Enter to save one, tap to include or skip it, × to forget it. Channels you invited before are
