@@ -45,9 +45,12 @@ the rest wait for "Accept now", one by one. The goal: pick videos, tap a few cha
 
 - **One tab drives.** Its sessionStorage holds the round's token. Another tab only sees that a round
   is on. A round with no sign of life for 5 minutes (tab closed) counts as over.
-- **Limits.** Switch 120 s, a visit with no progress 240 s, the channel switcher page 60 s.
+- **Limits.** Switch 120 s, a visit with no progress 240 s, www.youtube.com 90 s. Time the computer slept is not counted.
 - **Done** means YouTube said no request is left, or every invited video was seen accepted.
-- **Lock.** Each switch first takes the shared automation lock, so no other tab starts an upload.
+- **Lock.** Each switch first takes the shared automation lock. The lock is lost while the tab is on
+  www.youtube.com, so once the round has left its first channel every tab also refuses to start an
+  upload (`away()`, read from the stored round).
+- **Stop** is a key of its own (`inviteAcceptStop`): a page that was still loading sees it.
 
 ## Tests that matter
 

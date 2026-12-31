@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACCEPT_STALE, createAcceptRun, leaveStuckSwitcher, type AcceptDeps } from '../lib/accept-run';
+import { ACCEPT_STALE, createAcceptRun, leaveStuckSwitcher, type AcceptDeps, type AcceptRun } from '../lib/accept-run';
 import type { AcceptQueue } from '../lib/invite-keys';
 import type { InviteEnv } from '../lib/invite';
 
@@ -44,6 +44,10 @@ function browser() {
 const studio = (ch: string) => `https://studio.youtube.com/channel/${ch}`;
 const card = (ch: string) => `${studio(ch)}/videos/upload?d=acd&v=v1&inviterChannelId=${HOME}`;
 
+// time going by with the page awake
+const pass = async (run: AcceptRun, ms: number) => {
+  for (let t = 0; t < ms; t += 10_000) { vi.setSystemTime(Date.now() + 10_000); await run.tick(); }
+};
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(1_000_000); });
 afterEach(() => vi.useRealTimers());
 
@@ -93,9 +97,7 @@ describe('accept round', () => {
     p.run.start([item('@a', A), item('@b', B)], HOME, { handle: '@home', name: 'Home' });
     await p.run.tick();
     b.store.inviteAfterSwitch = { link: link(A) };
-    vi.setSystemTime(Date.now() + 121_000);
-    await p.run.tick();
-    expect(b.states()).toEqual(['failed', 'pending']);
+    await pass(p.run, 121_000);
     expect(b.store.inviteAfterSwitch).toBe(null); // its link must not open on a later switch
     await p.run.tick();
     expect(b.states()).toEqual(['failed', 'switching']);
@@ -141,8 +143,7 @@ describe('accept round', () => {
       expect(b.states()).toEqual(['accepting']);
     }
     const last = load(card(A));
-    vi.setSystemTime(Date.now() + 241_000);
-    await last.run.tick();
+    await pass(last.run, 241_000);
     expect(b.states()).toEqual(['failed']);
   });
 
@@ -185,6 +186,59 @@ describe('accept round', () => {
     expect(onA.halt).toHaveBeenCalledTimes(1);
     await onA.run.tick();
     expect(b.switchTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes on after the computer slept, and sleep is not counted as time the visit took', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(studio(HOME));
+    p.run.start([item('@a', A), item('@b', B)], HOME, { handle: '@home', name: 'Home' });
+    await p.run.tick();
+    const onA = load(card(A));
+    await onA.run.tick();
+    vi.setSystemTime(Date.now() + 3_600_000);
+    await onA.run.tick();
+    expect(onA.halt).not.toHaveBeenCalled();
+    expect(b.states()).toEqual(['accepting', 'pending']);
+    expect(b.tab()(studio(A)).run.current()).not.toBe(null); // alive again for the other tabs
+  });
+
+  it('a tab restored long after does not resume its old round', async () => {
+    const b = browser();
+    const load = b.tab();
+    load(studio(HOME)).run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    vi.setSystemTime(Date.now() + ACCEPT_STALE + 1);
+    const again = load(studio(HOME));
+    await again.run.tick();
+    expect(again.run.mine()).toBe(false);
+    expect(b.switchTo).not.toHaveBeenCalled();
+  });
+
+  it('a Stop is not undone by the driving tab writing its state just after', async () => {
+    const b = browser();
+    const p = b.tab()(studio(HOME));
+    p.run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    const before = b.q();
+    b.tab()(studio(HOME)).run.stop();
+    b.store[KEY] = before;
+    await p.run.tick();
+    expect(p.run.current()).toBe(null);
+    expect(b.switchTo).not.toHaveBeenCalled();
+    p.run.start([item('@b', B)], HOME, { handle: '@home', name: 'Home' }); // a new run right after
+    expect(b.store.inviteAcceptStop).toBe(null);
+    await p.run.tick();
+    expect(b.states()).toEqual(['switching']);
+  });
+
+  it('uploads may start while it waits on the first channel, not once it has left', async () => {
+    const b = browser();
+    const p = b.tab()(studio(HOME));
+    expect(p.run.away()).toBe(false);
+    p.run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    expect(p.run.away()).toBe(false);
+    await p.run.tick();
+    expect(p.run.away()).toBe(true);
+    expect(b.tab()(studio(HOME)).run.away()).toBe(true);
   });
 
   it('another tab sees the round but never drives it', async () => {
@@ -230,14 +284,48 @@ describe('the channel switcher that does not switch', () => {
     b.store.pendingChannelSwitch = { at: Date.now(), next: studio(A), handle: '@a' };
   };
 
-  it('goes back to Studio after a minute with that channel marked, and the round still on', async () => {
+  it('no row for the first channel: the driver ends the round and says so', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(studio(HOME));
+    p.run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    b.store[KEY] = { ...b.q(), returning: true, items: [{ ...b.q().items[0]!, state: 'done' }] };
+    b.store.pendingChannelSwitch = { at: Date.now(), next: studio(HOME), handle: '@home' };
+    const www = load(SWITCHER);
+    leaveStuckSwitcher(www.env);
+    vi.setSystemTime(Date.now() + 90_000);
+    www.poll();
+    const onA = load(studio(A), { mayLeave: async () => false });
+    await onA.run.tick();
+    expect(b.ended).toHaveBeenCalledTimes(1);
+    expect(b.switchTo).not.toHaveBeenCalled();
+  });
+
+  it('a www page YouTube lands on after the pick is left too, in the round\'s own tab only', async () => {
+    const b = browser();
+    await waiting(b);
+    const load = b.tab();
+    leaveStuckSwitcher(load(SWITCHER).env);
+    b.store.pendingChannelSwitch = null; // picked
+    const landed = load('https://www.youtube.com/');
+    const other = b.tab()('https://www.youtube.com/');
+    leaveStuckSwitcher(landed.env);
+    leaveStuckSwitcher(other.env);
+    vi.setSystemTime(Date.now() + 90_000);
+    other.poll();
+    expect(other.nav).toEqual([]);
+    landed.poll();
+    expect(landed.nav).toEqual(['https://studio.youtube.com/']);
+  });
+
+  it('goes back to Studio after a while with that channel marked, and the round still on', async () => {
     const b = browser();
     await waiting(b);
     const www = b.tab()(SWITCHER);
     leaveStuckSwitcher(www.env);
     www.poll();
     expect(www.nav).toEqual([]);
-    vi.setSystemTime(Date.now() + 60_000);
+    vi.setSystemTime(Date.now() + 90_000);
     www.poll();
     expect(www.nav).toEqual(['https://studio.youtube.com/']);
     expect(b.states()).toEqual(['failed', 'pending']);

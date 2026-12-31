@@ -15,6 +15,8 @@ import { adsInitial, adsWhere, collabWhere } from '../lib/panel/claims-runs';
 import { claimsStateWith, fakeClaims, fakeLive, fakePanel, renderPanel } from './panel-fake';
 
 vi.mock('sonner', async (orig) => ({ ...(await orig<typeof import('sonner')>()), toast: vi.fn() }));
+// The open channel's own @handle is looked up on youtube.com: never from a test.
+vi.mock('../lib/panel/channels', async (orig) => ({ ...(await orig<typeof import('../lib/panel/channels')>()), lookupHandle: vi.fn(async () => '@looked') }));
 // The handles are written through the background (claims:op); here the write is watched.
 vi.mock('../lib/panel/claims-data', async (orig) => ({ ...(await orig<typeof import('../lib/panel/claims-data')>()), claimsWrite: vi.fn(async () => undefined) }));
 
@@ -281,6 +283,17 @@ describe('Collab view', () => {
     fireEvent.click(box('Jazz'));
     fireEvent.click(button('🤝 Invite (1 videos)'));
     expect(api.send).toHaveBeenCalledWith('claims:collab', { videoIds: ['y'], handles: ['@b'] });
+  });
+
+  it('an unknown @handle of the open channel is looked up on Invite, for the way back', async () => {
+    const api = fakePanel();
+    renderPanel(<CollabView data={collabData({ collabHandles: '@b' })} state={state} busy={false} idle />, api);
+    fireEvent.click(box('Jazz'));
+    fireEvent.click(button('🤝 Invite (1 videos)'));
+    await vi.waitFor(() => expect(api.write.channels).toHaveBeenCalledTimes(1));
+    const change = vi.mocked(api.write.channels).mock.calls[0]![0] as (l: unknown[]) => unknown[];
+    expect(change([{ id: 'UC1', name: 'Mine', avatar: '', handle: '' }, { id: 'UC2', name: 'B', avatar: '', handle: '@b' }]))
+      .toEqual([{ id: 'UC1', name: 'Mine', avatar: '', handle: '@looked' }, { id: 'UC2', name: 'B', avatar: '', handle: '@b' }]);
   });
 
   it('at most 10 are picked; one more is saved, not picked', () => {

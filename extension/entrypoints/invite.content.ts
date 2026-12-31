@@ -21,7 +21,7 @@ export default defineContentScript({
       clearInterval: (id) => clearInterval(id),
       setTimeout: (fn, ms) => ctx.setTimeout(fn, ms),
     });
-    const sw = createChannelSwitch(env);
+    const sw = createChannelSwitch({ ...env, setInterval: env.steadyInterval! }); // keeps pace in a hidden tab
     leaveStuckSwitcher(env); // before the switcher picks: it looks at the pending switch
     sw.watchChannelSwitcher();
     sw.recoverAfterSwitch();

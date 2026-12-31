@@ -6,6 +6,7 @@ import type { ClaimsState } from '@/lib/claims/types';
 import { parseHandles } from '@/lib/collab';
 import { COLLAB_MAX, hasHandle, mergeHandles, typedHandles, withoutHandle } from '@/lib/collab-channels';
 import { L, locale } from '@/lib/i18n';
+import { lookupHandle, withChannel } from '@/lib/panel/channels';
 import { claimsWrite, type ClaimsData } from '@/lib/panel/claims-data';
 import { collabShown, collabWhere, type CollabPick } from '@/lib/panel/claims-runs';
 import { inviteWaits, waitingByHandle } from '@/lib/panel/collab-pending';
@@ -37,7 +38,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 // `busy`: a scan or run is on (here, or another tab's run): no run starts from this list until it ends.
 // `idle`: the bound tab itself is free: a rescan takes no lock (D26), so only that gates it.
 export function CollabView({ data, state, busy, idle }: { data: ClaimsData; state: ClaimsState; busy: boolean; idle: boolean }) {
-  const { send, data: panel } = usePanel();
+  const { send, write, data: panel } = usePanel();
   const scan = data.collabScan!; // the route opens this view only with a scan
   const [handles, setHandles] = useState(() => mergeHandles(parseHandles(data.collabHandles))); // picked for the next invite
   const [draft, setDraft] = useState(''); // typed, not a chip yet
@@ -109,6 +110,12 @@ export function CollabView({ data, state, busy, idle }: { data: ClaimsData; stat
       setPicked((p) => { const n = new Set(p); d.add.forEach((x) => n.add(x)); d.del.forEach((x) => n.delete(x)); return n; });
     }}>{label}</Button>
   );
+  // The way back after accepting needs this channel's @handle (the switcher picks by it), and Studio
+  // does not always show one. Looked up while the invites run; the round reads it when it starts.
+  const learnHandle = async () => {
+    const handle = await lookupHandle(data.ch);
+    if (handle) await write.channels((l) => withChannel(l, data.ch).map((c) => (c.id === data.ch ? { ...c, handle } : c))).catch(saveFailed);
+  };
   const go = () => {
     // a handle typed but not entered counts too
     const list = draft.trim() ? add(draft) : chosen;
@@ -116,6 +123,7 @@ export function CollabView({ data, state, busy, idle }: { data: ClaimsData; stat
     if (!list.length) return void toast(L('ใส่ @handle ของช่องที่จะเชิญก่อน', 'Enter the @handle of the channel to invite first'));
     const ids = scan.rows.filter((r) => picked.has(r.videoId)).map((r) => r.videoId);
     if (!ids.length || busy) return;
+    if (!self) void learnHandle();
     void send('claims:collab', { videoIds: ids, handles: list }).catch(notConnected);
   };
   const copy = async (hd: string, link: string) => {

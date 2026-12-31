@@ -1,7 +1,7 @@
 import { ACCEPT_ROUND_KEY, afterFlush, SWITCHED_KEY, SWITCH_KEY, SWITCH_TTL, type SwitchEnv } from './channel-switch';
 import { acceptLabelMatches, INVITE_URL, normText } from './collab';
 import { L } from './i18n';
-import { COLLAB_LINK, INVITE_ACCEPTED_KEY, INVITE_NEXT_KEY, INVITE_QUEUE_KEY, type AcceptQueue, type InviteAccepted, type InviteNext } from './invite-keys';
+import { COLLAB_LINK, INVITE_ACCEPTED_KEY, INVITE_NEXT_KEY, INVITE_QUEUE_KEY, INVITE_STOP_KEY, type AcceptQueue, type AcceptStop, type InviteAccepted, type InviteNext } from './invite-keys';
 import { clearSteady, steadyInterval } from './steady-tick';
 import { SEL } from './studio/sel';
 import { TXT } from './studio/txt';
@@ -18,6 +18,7 @@ export interface InviteEnv extends SwitchEnv {
   // A visit is over and the link is not opened again (the accept round moves on, lib/accept-run.ts).
   onVisitEnd?: () => void;
 }
+const STOP_HOLDS = 60_000; // a page that was on its way when Stop was pressed has loaded by then
 const NEXT_TAB = 'ytup-invite-next'; // sessionStorage: the InviteNext token this tab is waiting for
 // me / inviter: the pair the round belongs to, so another pair's round does not count as a reopen
 interface AcceptRound { n: number; at: number; me?: string; inviter?: string }
@@ -40,7 +41,7 @@ const ACCEPT_RETRY_MS = 10000; // live Accept can take 5–6 s to close; don't d
 export function createInviteWatcher(env: InviteEnv) {
   const { document, location, getComputedStyle, setInterval, clearInterval, setTimeout, console, getValue, setValue } = env;
   const steady = env.steadyInterval ?? setInterval;
-  const go = (url: string) => afterFlush(env.flush, () => { location.href = url; });
+  const go = (url: string) => afterFlush(env.flush, () => { if (!halted) location.href = url; });
   const oops = () => TXT.noPermission.test(document.body.innerText || '');
   const shown = (el: Element) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const toastFailed = () => [...document.querySelectorAll(TOAST)].some((t) => shown(t) && ACCEPT_FAILED.test(t.textContent || ''));
@@ -165,6 +166,10 @@ export function createInviteWatcher(env: InviteEnv) {
     if ((getValue<{ autoAcceptInvite?: boolean } | undefined>('settings') || {}).autoAcceptInvite === false) return;
     // ใน Studio ทำเฉพาะหน้าคำเชิญ ไม่ไล่กดปุ่มทุกหน้า
     if (location.hostname === 'studio.youtube.com' && !inviteUrlNow()) return;
+    // An accept round was stopped while this page of it was still loading.
+    const stopped = getValue<AcceptStop | null>(INVITE_STOP_KEY, null);
+    const channel = (location.pathname.match(/\/channel\/(UC[\w-]{10,})/) || [])[1];
+    if (stopped && Date.now() - stopped.at < STOP_HOLDS && channel && stopped.channels.includes(channel)) return halt();
     inviteWatching = true;
     // "ไม่ได้เฝ้า" กับ "เฝ้าแล้วแต่ไม่เจอปุ่ม" หน้าตาเหมือนกันหมดจากข้างนอก — log ไว้ให้แยกออก
     // "[ytup]" ส่งบรรทัดเหล่านี้เข้า debug log ด้วย (P5-invite-settle)
@@ -446,7 +451,7 @@ export function createInviteWatcher(env: InviteEnv) {
 }
 
 // The storage keys these watchers read and write synchronously.
-export const INVITE_KEYS = ['settings', SWITCH_KEY, SWITCHED_KEY, ACCEPT_ROUND_KEY, INVITE_NEXT_KEY, INVITE_ACCEPTED_KEY, INVITE_QUEUE_KEY];
+export const INVITE_KEYS = ['settings', SWITCH_KEY, SWITCHED_KEY, ACCEPT_ROUND_KEY, INVITE_NEXT_KEY, INVITE_ACCEPTED_KEY, INVITE_QUEUE_KEY, INVITE_STOP_KEY];
 
 // The real page as an InviteEnv: the globals the userscript used, and a chrome.storage
 // mirror in place of GM_getValue / GM_setValue.

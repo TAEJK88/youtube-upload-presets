@@ -68,7 +68,8 @@ export default defineContentScript({
       clearInterval: (id) => clearInterval(id),
       setTimeout: (fn, ms) => ctx.setTimeout(fn, ms),
     }, flushClaims);
-    const sw = createChannelSwitch(env);
+    // its polls keep pace in a hidden tab too: a round goes on there
+    const sw = createChannelSwitch({ ...env, setInterval: env.steadyInterval! });
     sw.watchChannelSwitcher();
     sw.recoverAfterSwitch();
     let visitEnded = false;
@@ -177,7 +178,8 @@ export default defineContentScript({
     // The lock is ours: whatever the cached flag says, no other tab runs. It is asked with this tab's
     // channel, so tabs on other channels keep saving (runner-lock CHANNEL_KEY). askLock rejects when
     // the message fails (watchLockLifecycle tells that from a refusal); acquireLock says no.
-    const askLock = () => sendMessage('runner:acquire', { job: 'queue', channel: queueChannel() }).then((ok) => (ok && setOtherTabRuns(false), ok));
+    // Not while an accept round is moving through the channels: the switch would cut the upload off.
+    const askLock = async () => !accept.away() && sendMessage('runner:acquire', { job: 'queue', channel: queueChannel() }).then((ok) => (ok && setOtherTabRuns(false), ok));
     const acquireLock = () => askLock().catch((e) => (console.error('[ytup] runner lock', e), false));
     setRunnerLock({
       acquire: acquireLock,

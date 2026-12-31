@@ -157,7 +157,7 @@ describe('Collab run', () => {
   // The round itself (switches, visits, the way back) is tests/accept-run.test.ts; here: what it is given.
   const round = (over: Partial<AcceptRun> = {}) => {
     const start = vi.fn<AcceptRun['start']>();
-    const r = { tick: async () => {}, current: () => null, mine: () => false, stop: vi.fn(() => false), ...over, start };
+    const r = { tick: async () => {}, current: () => null, mine: () => false, away: () => false, forgetStop() {}, stop: vi.fn(() => false), ...over, start };
     C.setAcceptRun(r);
     settings.autoAcceptInvite = true;
     return r;

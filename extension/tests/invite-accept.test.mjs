@@ -172,6 +172,15 @@ test('the end of a visit is told once, and not while the link is opened again', 
   assert.equal(ends, 1, 'gave up: nothing to accept');
 });
 
+test('a page of a stopped round that was still loading accepts nothing; later, or on another channel, it does', () => {
+  const stop = (at, channel) => ({ inviteAcceptStop: { token: 't', at, from: 'x', channels: [channel] } });
+  const me = 'UCcpMHMjwVRDTH1Bg7DWeYvA';
+  const visit = (store) => run({ titles: ['Video A'], skipList: true }, 40, store).truth.accepted;
+  assert.deepEqual(visit(stop(Date.now() - 5000, me)), []);
+  assert.deepEqual(visit(stop(Date.now() - 61000, me)), ['Video A']);
+  assert.deepEqual(visit(stop(Date.now() - 5000, 'UCother')), ['Video A']);
+});
+
 test('halt: nothing more is accepted on the page', () => {
   const r = run({ titles: ['Video A', 'Video B'] }, 40, {}, { haltAt: 1 });
   assert.deepEqual(r.truth.accepted, []);

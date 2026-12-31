@@ -21,6 +21,10 @@ export const COLLAB_LINK = /^https:\/\/studio\.youtube\.com\/channel\/(UC[\w-]{1
 // The accept round after a Collab run (lib/accept-run.ts). `at`: the last step forward; `beat`: the
 // last sign of life of the tab driving it; `from`: the channel that invited, and where it returns.
 export const INVITE_QUEUE_KEY = 'inviteAcceptQueue';
+// Stop, in a key of its own: a heartbeat of the driving tab can't write over it, and a page that was
+// already loading when it was pressed sees it (lib/invite.ts watchInvite).
+export const INVITE_STOP_KEY = 'inviteAcceptStop';
+export interface AcceptStop { token: string; at: number; from: string; channels: string[] }
 export interface AcceptItem {
   handle: string; name: string; channel: string; link: string; videoIds: string[];
   state: 'pending' | 'switching' | 'accepting' | 'done' | 'failed';

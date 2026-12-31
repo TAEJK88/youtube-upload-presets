@@ -841,7 +841,7 @@ const switchToChannel: typeof switcher = (t, next) => {
       if (dirty) {
         // Never navigate away from unsaved changes: "Leave site?" would hold the next page.
         const why = L(`${item.video} มีการแก้ไขที่ยังไม่บันทึกใน Studio — ตรวจที่นั่น`, `${item.video} has unsaved changes in Studio, check it there`);
-        if (getCollabRun()?.active) stopCollabRun(why);
+        if (getCollabRun()?.active) stopCollabRun(why, false); // nor to accept: the round changes pages
         else log(why, 'err');
         collabBusy = false;
         return;
@@ -1681,6 +1681,7 @@ export function acceptInvitesFromPanel(handle: unknown): void {
   // A switch, or opening the link, leaves this page: not in the middle of a run on it.
   if (otherJobBusy('')) return log(L('ยังมีงานตัดลิขสิทธิ์/โฆษณา/Collab อยู่ — รอให้เสร็จหรือกดหยุดก่อนแล้วค่อยไปกดยอมรับคำเชิญ', 'A trim/ads/Collab job is still running — wait for it or press Stop before accepting the invite'), 'warn');
   if (uploadBusy()) return log(L('คิวอัปโหลดยังวิ่งอยู่ — ยังไม่สลับช่องไปกดยอมรับคำเชิญ', 'Upload queue is running — not switching channels to accept the invite yet'), 'warn');
+  acceptRun.forgetStop(); // a Stop just before must not hold this back
   // Already on the invited channel: no switch, the link opens here.
   if (chan.id === currentChannel()) {
     log(L(`เปิดลิงก์คำเชิญของ ${handle}…`, `Opening ${handle}'s invite link…`), 'ok');
