@@ -116,3 +116,35 @@ test('one good handle and one bad: the good one saves, the bad one is reported',
   assert.equal(outcome.state, 'done');
   assert.match(outcome.msg, /@nosuchchannel: channel not found/);
 });
+
+test('duplicate handles (case-insensitive) are invited only once', async () => {
+  const { res, truth, outcome } = await invite({ save: 'ok' }, ['@thaibeats', '@ThaiBeats']);
+  assert.deepEqual(res.links.map((x) => x.handle), ['@thaibeats']);
+  assert.deepEqual(truth.savedHandles, ['@thaibeats']);
+  assert.equal(outcome.state, 'done');
+});
+
+test('a stale hidden dialog earlier in DOM does not hide the open collaborator dialog', async () => {
+  const { doc, page, truth } = mockStudio({ save: 'ok' });
+  const stale = doc.createElement('ytcp-video-collaborators-dialog');
+  stale.append(doc.createElement('tp-yt-paper-dialog'));
+  stale.hidden = true;
+  doc.body.children.unshift(stale);
+  stale.parentNode = doc.body;
+  const api = makeInviter(doc);
+  const res = await api.inviteCollaborators(['@thaibeats'], page);
+  assert.deepEqual(res.links.map((x) => x.handle), ['@thaibeats']);
+  assert.deepEqual(truth.savedHandles, ['@thaibeats']);
+});
+
+test('waits for Create link to enable in the manage dialog instead of failing on the first tick', async () => {
+  const { doc, page, truth } = mockStudio({ save: 'ok' });
+  const createBtn = doc.querySelector('#create-link-button');
+  createBtn.setAttribute('aria-disabled', 'true');
+  setTimeout(() => createBtn.removeAttribute('aria-disabled'), 15);
+  const api = makeInviter(doc);
+  const res = await api.inviteCollaborators(['@thaibeats'], page);
+  assert.deepEqual(res.links.map((x) => x.handle), ['@thaibeats']);
+  assert.equal(res.saved, true);
+  assert.deepEqual(truth.savedHandles, ['@thaibeats']);
+});

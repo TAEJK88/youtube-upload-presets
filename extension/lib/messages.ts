@@ -100,6 +100,7 @@ export type ProtocolMap = {
   'claims:trim'(keys: string[]): void; // openTrimConfirm(): the panel asked, the page starts; keys are videoId:claimId
   'claims:ads'(videoIds: string[]): void;
   'claims:collab'(d: { videoIds: string[]; handles: string[] }): void;
+  'claims:acceptInvites'(handle: string): void;
   'claims:stop'(): void;
   // side panel → content: Reschedule; the tab reads afresh and starts the run
   'reschedule:list'(): RescheduleList;

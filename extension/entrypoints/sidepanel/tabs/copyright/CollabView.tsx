@@ -7,12 +7,13 @@ import { parseHandles } from '@/lib/collab';
 import { L, locale } from '@/lib/i18n';
 import { claimsWrite, type ClaimsData } from '@/lib/panel/claims-data';
 import { collabShown, collabWhere, type CollabPick } from '@/lib/panel/claims-runs';
+import { inviteWaits, waitingByHandle } from '@/lib/panel/collab-pending';
 import { TextField } from '../../fields';
 import { usePanel } from '../../panel';
 import { notConnected, saveFailed } from '../../save-failed';
 import { SubView } from './SubView';
 import { useDropFinished } from './use-drop-finished';
-import { VideoList, VideoRow } from './VideoList';
+import { VideoList, VideoRow, type RowNote } from './VideoList';
 import { tick } from './video-picks';
 
 // showCollab() (5486–5546), in three steps: the channels to invite, one card per video (D23) with
@@ -38,13 +39,20 @@ export function CollabView({ data, state, busy, idle }: { data: ClaimsData; stat
   const scan = data.collabScan!; // the route opens this view only with a scan
   const [handles, setHandles] = useState(data.collabHandles);
   const [q, setQ] = useState('');
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  // A newer scan can land under the open view (Reload list opens it before the stored scan is
-  // read): the ticks start again, as the modal's did each time it opened.
+  // Videos picked from Studio's Content bar come pre-ticked in scan.picked (skipping any already finished since).
+  const initialPicked = () => {
+    const at = Date.parse(scan.date) || 0;
+    return new Set((scan.picked ?? []).filter((id) => {
+      const r = data.collabResults[id];
+      return !(r?.state === 'done' && (Date.parse(r.date) || 0) >= at);
+    }));
+  };
+  const [picked, setPicked] = useState<Set<string>>(initialPicked);
+  // A newer scan can land under the open view (Reload list or a fresh Studio selection): the ticks start again.
   const [of, setOf] = useState(scan.date);
   if (of !== scan.date) {
     setOf(scan.date);
-    setPicked(new Set());
+    setPicked(initialPicked());
   }
   useDropFinished(data.collabResults, 'done', picked, setPicked);
   // collabHandles was saved on every keystroke (5492); here a moment after the typing stops (a
@@ -95,6 +103,11 @@ export function CollabView({ data, state, busy, idle }: { data: ClaimsData; stat
   };
   const shown = collabShown(scan.rows, q);
   const links = Object.entries(data.collabLinks);
+  const waiting = waitingByHandle(data.ch, data.collabResults, data.collabLinks, data.inviteAccepted);
+  // by lowercase handle, on the first link row of that handle only (two runs may have spelled it differently)
+  const waitingOn = (hd: string, i: number) =>
+    links.findIndex(([h]) => h.toLowerCase() === hd.toLowerCase()) === i ? waiting[hd.toLowerCase()] ?? 0 : 0;
+  const accept = (hd: string) => void send('claims:acceptInvites', hd).catch(notConnected);
   const invite = L('ช่องที่จะเชิญ', 'Channels to invite');
   const search = L('ค้นหาชื่อคลิป…', 'Search video titles…');
   return (
@@ -125,9 +138,18 @@ export function CollabView({ data, state, busy, idle }: { data: ClaimsData; stat
             {(compact) => shown.map((r) => {
               const res = data.collabResults[r.videoId];
               const done = res?.state === 'done';
+              const waits = inviteWaits(data.ch, r.videoId, res, data.collabLinks, data.inviteAccepted);
+              const notes: RowNote[] = [
+                ...(res ? [{ text: (done ? '✅ ' : '❌ ') + res.msg, tone: done ? 'text-ok' : 'text-err', icon: done ? '✅' : '❌', keep: !done }] : []),
+                ...waits.map((w) => ({
+                  text: w.accepted ? L(`🤝 ${w.handle} ยอมรับแล้ว`, `🤝 ${w.handle} accepted`) : L(`⏳ รอ ${w.handle} กดยอมรับ`, `⏳ Waiting for ${w.handle} to accept`),
+                  tone: w.accepted ? 'text-ok' : 'text-warn',
+                  icon: w.accepted ? '🤝' : '⏳',
+                })),
+              ];
               return (
                 <VideoRow key={r.videoId} compact={compact} title={r.video} url={`https://studio.youtube.com/video/${r.videoId}/edit`} meta={`${r.privacy} · ${fmt(r.length)}`}
-                  notes={res ? [{ text: (done ? '✅ ' : '❌ ') + res.msg, tone: done ? 'text-ok' : 'text-err', icon: done ? '✅' : '❌', keep: !done }] : []}
+                  notes={notes}
                   checked={picked.has(r.videoId)} onCheck={(on) => setPicked(tick(r.videoId, on))} />
               );
             })}
@@ -139,10 +161,16 @@ export function CollabView({ data, state, busy, idle }: { data: ClaimsData; stat
         {links.length > 0 ? (
           <div className="rounded-[12px] bg-tint/5 p-2.5 text-[13px]">
             <b className="font-medium">{L('ลิงก์คำเชิญ (ส่งให้อีกฝ่าย)', 'Invite links (send to the other channel)')}</b>
-            {links.map(([hd, link]) => (
-              <div key={hd} className="mt-1 flex items-center gap-1.5">
+            {links.map(([hd, link], i) => (
+              <div key={hd} className="mt-1 flex flex-wrap items-center gap-1.5">
                 <span className="min-w-0 flex-1 truncate">{`${hd}: ${link}`}</span>
                 <Button size="sm" onClick={() => void copy(hd, link)}>{L('คัดลอก', 'Copy')}</Button>
+                {waitingOn(hd, i) ? (
+                  <div className="flex w-full items-center gap-1.5 text-xs">
+                    <span className="flex-1 text-fg3">{L(`⏳ รอ ${hd} กดยอมรับ ${waitingOn(hd, i)} คลิป`, `⏳ ${waitingOn(hd, i)} video(s) waiting for ${hd} to accept`)}</span>
+                    <Button size="sm" disabled={busy} onClick={() => accept(hd)}>{L('ไปกดยอมรับ', 'Accept now')}</Button>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>

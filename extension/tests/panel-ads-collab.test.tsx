@@ -366,6 +366,44 @@ describe('Collab view', () => {
     expect([box('Lofi Mix').checked, box('Jazz').checked]).toEqual([false, true]);
     expect(button('🤝 Invite (1 videos)')).toBeTruthy();
   });
+
+  it('shows waiting/accepted per video and Accept now per invite link', () => {
+    const api = fakePanel();
+    const inviter = 'UCinviter00000000000000';
+    const invitee = 'UCinvitee00000000000000';
+    const d = toClaimsData(inviter, {
+      [`collabScan:${inviter}`]: { date: '2026-01-01T00:00:00.000Z', total: 2, rows: vids },
+      [`collabLinks:${inviter}`]: { '@friend': `https://studio.youtube.com/channel/${invitee}/collaboration/${inviter}` },
+      [`collabResults:${inviter}`]: {
+        x: { state: 'done', msg: 'Invited @friend', date: '2026-10-15T10:00:00.000Z' },
+        y: { state: 'done', msg: 'Invited @friend', date: '2026-10-15T10:00:00.000Z' },
+      },
+      inviteAccepted: { [invitee]: { [inviter]: { videos: { x: Date.now() } } } },
+    });
+    renderPanel(<CollabView data={d} state={state} busy={false} idle />, api);
+    expect(screen.getByText('🤝 @friend accepted')).toBeTruthy();
+    expect(screen.getByText('⏳ Waiting for @friend to accept')).toBeTruthy();
+    expect(screen.getByText('⏳ 1 video(s) waiting for @friend to accept')).toBeTruthy();
+    fireEvent.click(button('Accept now'));
+    expect(api.send).toHaveBeenCalledWith('claims:acceptInvites', '@friend');
+  });
+
+  it('starts pre-ticked when scan.picked is set from Studio\'s selection bar, skipping videos already finished since', () => {
+    const v = mount((d) => <CollabView data={d} state={state} busy={false} idle />, collabData({
+      'collabScan:UC1': { date: '2026-12-31T02:00:00.000Z', total: 2, rows: vids, picked: ['x', 'y'] },
+      'collabResults:UC1': {
+        x: { state: 'done', msg: 'Invited @a', date: '2026-12-30T00:00:00.000Z' }, // older than scan: still ticked
+        y: { state: 'done', msg: 'Invited @a', date: '2026-12-31T02:05:00.000Z' }, // finished after scan: skipped
+      },
+    }));
+    expect([box('Lofi Mix').checked, box('Jazz').checked]).toEqual([true, false]);
+    expect(button('🤝 Invite (1 videos)')).toBeTruthy();
+    // A fresh selection updates the ticks
+    v.to(collabData({
+      'collabScan:UC1': { date: '2026-12-31T03:00:00.000Z', total: 2, rows: vids, picked: ['y'] },
+    }));
+    expect([box('Lofi Mix').checked, box('Jazz').checked]).toEqual([false, true]);
+  });
 });
 
 describe('the video lists fold and go compact', () => {

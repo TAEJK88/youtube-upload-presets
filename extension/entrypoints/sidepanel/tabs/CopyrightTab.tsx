@@ -98,6 +98,11 @@ export function CopyrightTab() {
   useEffect(() => { setTool('claims'); setVideoId(''); setFrom(''); }, [ch]);
   // A scan started here ended in the bound tab: open its list (showClaims() after scanClaims()).
   useEffect(() => { if (opened) setTool(opened.view); }, [opened]);
+  // Videos picked directly from Studio's selection bar ("🤝 Collab (N)"): open Collab even if the panel just mounted.
+  const pickedAt = data?.collabScan?.picked?.length ? data.collabScan.date : '';
+  useEffect(() => {
+    if (pickedAt && Date.now() - Date.parse(pickedAt) < 10_000) setTool('collab');
+  }, [pickedAt]);
   const tracklist = (id: string) => { setVideoId(id); setTool('tracklist'); };
   const ready = !!data && !!shown;
   // Only Claims shows without the channel's data: a tool picked before it went shows Claims meanwhile.
@@ -247,7 +252,7 @@ export function CopyrightTab() {
           </TabsContent>
           <TabsContent {...groupPane('collab')}>
             {once('collab', () => (data.collabScan ? <CollabView data={data} state={shown} busy={busy} idle={idle} />
-              : scanButton('collab', L('อ่านรายการคลิป', 'Read video list'), L('เลือกคลิปที่อัปแล้ว แล้วเชิญช่องอื่นเป็นผู้ร่วมสร้าง', 'Pick uploaded videos and invite other channels as collaborators'))))}
+              : scanButton('collab', L('อ่านรายการคลิป', 'Read video list'), L('อ่านรายการคลิปที่นี่ หรือติ๊กเลือกคลิปในหน้าเนื้อหาของ Studio แล้วกดปุ่ม 🤝 Collab (N)', "Read your channel's videos here, or tick videos in Studio's Content list and press 🤝 Collab (N)"))))}
           </TabsContent>
         </Fragment>}
       </Tabs>

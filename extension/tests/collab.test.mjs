@@ -13,6 +13,11 @@ test('handles are split on commas and spaces and get a leading @', () => {
 
 test('an empty handle box yields no handles', () => {
   assert.deepEqual(C.parseHandles('  , ,  '), []);
+  assert.deepEqual(C.parseHandles(' @ , @@ '), []);
+});
+
+test('extra leading @ signs are normalised to one', () => {
+  assert.deepEqual(C.parseHandles('@@thaibeats, @other'), ['@thaibeats', '@other']);
 });
 
 /* ---------- collabRowMatches ----------

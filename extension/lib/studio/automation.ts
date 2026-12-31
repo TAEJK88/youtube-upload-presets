@@ -136,7 +136,8 @@ const clickByText = (root: Element | null, re: RegExp) => {
   (host.querySelector('button') || host).click();
   return true;
 };
-const shownDialog = (tag: string) => { const d = document.querySelector(tag); return d && isVisible(d.querySelector(SEL.paperDialog)) ? d : null; };
+const shownDialog = (tag: string) =>
+  [...document.querySelectorAll(tag)].find((d) => isVisible(d.querySelector(SEL.paperDialog))) || null;
 // เลือกหมวดหมู่ (เทียบข้อความตามที่ Studio แสดง เช่น "Music" หรือ "เพลง")
 async function setCategory(dlg: Element, text: string) {
   const trig = dlg.querySelector<HTMLElement>(SEL.categoryTrigger);

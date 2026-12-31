@@ -19,7 +19,7 @@ async function typeSearch(input: HTMLInputElement, text: string): Promise<void> 
   if (text) document.execCommand('insertText', false, text);
   else document.execCommand('delete', false, null as unknown as string);
   if (input.value !== text) input.value = text; // เผื่อเบราว์เซอร์ไม่รองรับ execCommand
-  for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true }));
+  for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
   await sleep(600); // ให้ Studio ยิงค้นหา (debounce)
 }
 async function inviteCollaborators(handles: string[], dlg: Element | null = getDialog()): Promise<InviteResult> {
@@ -29,7 +29,7 @@ async function inviteCollaborators(handles: string[], dlg: Element | null = getD
   let btn: HTMLElement | null = dlg!.querySelector<HTMLElement>(SEL.collabButton);
   if (!isVisible(btn)) {
     const more = dlg!.querySelector<HTMLElement>(SEL.showMore);
-    if (more && TXT.showMoreText.test(more.textContent!)) more.click();
+    if (more && TXT.showMoreText.test(more.textContent!)) (more.querySelector('button') || more).click();
     btn = await waitFor(() => { const b = dlg!.querySelector<HTMLElement>(SEL.collabButton); return isVisible(b) && b; }, 4000) as HTMLElement | null;
   }
   if (!btn) { res.errors.push(L('ช่องนี้ไม่มีปุ่ม Invite a collaborator', 'This channel has no "Invite a collaborator" button')); return res; }
@@ -38,13 +38,21 @@ async function inviteCollaborators(handles: string[], dlg: Element | null = getD
   const cd = await waitFor(() => shownDialog(SEL.collabDialog), 6000);
   if (!cd) { res.errors.push(L('เปิดหน้าต่างเชิญผู้ร่วมสร้างไม่ได้', 'Could not open the collaborator dialog')); return res; }
 
-  const existing = new Set([...cd.querySelectorAll(SEL.collabExistingName)].map((e) => normText(e.textContent).toLowerCase()).filter(Boolean));
-  for (const handle of handles.slice(0, 10)) {
+  const seenHandles = new Set<string>();
+  const uniqueHandles = handles.filter((h) => {
+    const k = h.toLowerCase();
+    if (seenHandles.has(k)) return false;
+    seenHandles.add(k);
+    return true;
+  }).slice(0, 10);
+  const existingNames = () => new Set([...cd.querySelectorAll(SEL.collabExistingName)].map((e) => normText(e.textContent).toLowerCase()).filter(Boolean));
+  for (const handle of uniqueHandles) {
     // #search-input เป็น host ของ paper-input ในบางเวอร์ชัน — ต้องลงไปถึง <input> จริง
     // และพิมพ์ด้วย typeInto (execCommand) เหมือนช่องอื่น ๆ ของสคริปต์ การ set .value ตรง ๆ
     // Polymer ไม่รับรู้ ทำให้ไม่มีผลการค้นหาขึ้นมาเลย
     const host = cd.querySelector<HTMLElement>(SEL.collabSearch);
-    const input = host && (host.matches('input,textarea') ? host as HTMLInputElement : host.querySelector<HTMLInputElement>('input,textarea'));
+    const input = host && (host.matches('input,textarea') ? host as HTMLInputElement
+      : host.querySelector<HTMLInputElement>('input,textarea') || host.shadowRoot?.querySelector<HTMLInputElement>('input,textarea') || null);
     if (!input) { res.errors.push(L(`${handle}: ไม่พบช่องค้นหาในหน้าต่างเชิญ`, `${handle}: search box not found in the invite dialog`)); break; }
     await typeSearch(input, '');     // ล้างคำค้นเดิมก่อน ไม่งั้นแถวของ handle ก่อนหน้ายังค้างอยู่
     await typeSearch(input, handle);
@@ -57,16 +65,25 @@ async function inviteCollaborators(handles: string[], dlg: Element | null = getD
       continue;
     }
     // ช่องที่เป็นผู้ร่วมสร้างอยู่แล้ว — เทียบทั้งชื่อที่แสดงและ @handle เพราะรายชื่อเดิมอาจขึ้นได้ทั้งสองแบบ
+    const existing = existingNames();
     const rowName = normText(row.querySelector(SEL.collabDisplayName)?.textContent).toLowerCase();
     if (existing.has(rowName) || existing.has(handle.toLowerCase())) { res.skipped.push(handle); continue; }
     row.click();
     const md = await waitFor(() => shownDialog(SEL.collabManageDialog), 6000);
-    if (!md || !clickIn(md, SEL.collabCreateLink)) { res.errors.push(L(`${handle}: ไม่พบปุ่ม Create link`, `${handle}: "Create link" button not found`)); continue; }
+    const created = md && await waitFor(() => clickIn(md, SEL.collabCreateLink), 4000, 200);
+    if (!created) {
+      if (md) {
+        clickIn(md, SEL.dialogCancel) || clickByText(md, TXT.cancelButton) || clickIn(md, SEL.dialogClose);
+        await waitFor(() => !shownDialog(SEL.collabManageDialog), 3000);
+      }
+      res.errors.push(L(`${handle}: ไม่พบปุ่ม Create link`, `${handle}: "Create link" button not found`));
+      continue;
+    }
     const ld = await waitFor(() => shownDialog(SEL.collabLinkDialog), 8000);
     const link = ld && (await waitFor(() => normText(ld.querySelector(SEL.collabInviteLink)?.textContent), 4000));
     if (link) res.links.push({ handle, link });
     else res.errors.push(L(`${handle}: ไม่ได้ลิงก์คำเชิญ`, `${handle}: no invitation link`));
-    if (ld) clickIn(ld, SEL.dialogClose) || clickByText(ld, TXT.okOrGotIt) || clickIn(ld, SEL.dialogCancel);
+    if (ld) clickIn(ld, SEL.dialogClose) || clickByText(ld, TXT.okOrGotIt) || clickByText(ld, TXT.dismissNotice) || clickIn(ld, SEL.dialogCancel);
     await waitFor(() => !shownDialog(SEL.collabLinkDialog), 3000);
     // ไม่กดปิดหน้าต่าง manage เอง (อาจทิ้งคำเชิญที่เพิ่งสร้าง) แค่รอให้มันปิดเอง
     await waitFor(() => !shownDialog(SEL.collabManageDialog), 3000);

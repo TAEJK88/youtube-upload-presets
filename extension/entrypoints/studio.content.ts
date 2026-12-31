@@ -2,11 +2,11 @@ import '@/lib/debug-capture/studio'; // FIRST: the debug page shows what goes wr
 import { stopOnInvalidated } from '@/lib/content-lifecycle';
 import { createChannelSwitch } from '@/lib/channel-switch';
 import {
-  adsFromPanel, autopilotDue, claimsState, collabFromPanel, initClaimsLock, installBackGuard, installConfirmWatch, setCfgRefresh, setChannelSwitcher, setClaimsLock,
+  acceptInvitesFromPanel, adsFromPanel, autopilotDue, claimsState, collabFromPanel, initClaimsLock, installBackGuard, installConfirmWatch, setCfgRefresh, setChannelSwitcher, setClaimsLock,
   setClaimsUi, stopAll, trimFromPanel,
 } from '@/lib/claims/claims';
 import { createClaimsPage } from '@/lib/claims/page';
-import { disposeClaimsStore } from '@/lib/claims/store';
+import { disposeClaimsStore, flushClaims } from '@/lib/claims/store';
 import { loadClaimsData, wireClaims } from '@/lib/claims/wiring';
 import { createFileBridge } from '@/lib/file-bridge-client';
 import { initI18n, L } from '@/lib/i18n';
@@ -23,7 +23,7 @@ import { applyToOpenDialog, installManualFill } from '@/lib/studio/manual-fill';
 import { installTitleMark, setTitleMark } from '@/lib/studio/page-notify';
 import { setPageUi } from '@/lib/studio/page-ui';
 import { installQuickActions } from '@/lib/studio/quick-actions';
-import { installDraftApply } from '@/lib/studio/draft-select';
+import { installCollabSelect, installDraftApply } from '@/lib/studio/draft-select';
 import { renameApply, renameList } from '@/lib/studio/rename';
 import { rescheduleApply, rescheduleList } from '@/lib/studio/reschedule';
 import { getQueueFile, setBridge } from '@/lib/studio/queue-files';
@@ -66,13 +66,14 @@ export default defineContentScript({
       setInterval: (fn, ms) => ctx.setInterval(fn, ms),
       clearInterval: (id) => clearInterval(id),
       setTimeout: (fn, ms) => ctx.setTimeout(fn, ms),
-    });
+    }, flushClaims);
     const sw = createChannelSwitch(env);
     sw.watchChannelSwitcher();
     sw.recoverAfterSwitch();
     const invite = createInviteWatcher(env);
     invite.watchInvite();
     invite.armSpaPoll();
+    invite.openAfterSwitch();
 
     const main = rpcClient<MainOps>(windowEndpoint(window, window.location.origin), MAIN_CH);
     stop.add(() => main.dispose('extension reloaded'));
@@ -139,13 +140,15 @@ export default defineContentScript({
     stop.add(installBackGuard());
     setCfgRefresh(() => refreshCfg(readCfg));
     stop.add(() => setCfgRefresh(async () => {}));
-    setChannelSwitcher((t, next) => sw.switchToChannel(t, next));
+    // An invite link as the destination: the channel's page first, then the link (P5-invite-two-step).
+    setChannelSwitcher((t, next) => invite.switchThenOpen(sw, t, next));
     stop.add(installConfirmWatch());
     // A run asked from the panel is refused with the reason while the userscript is there.
     const unlessUserscript = <T,>(run: () => T) => (userscriptHere() ? void ui.toast(USERSCRIPT_HERE()) : run());
     onMessage('claims:trim', ({ data }) => unlessUserscript(() => trimFromPanel(data)));
     onMessage('claims:ads', ({ data }) => unlessUserscript(() => adsFromPanel(data)));
     onMessage('claims:collab', ({ data }) => unlessUserscript(() => collabFromPanel(data)));
+    onMessage('claims:acceptInvites', ({ data }) => unlessUserscript(() => acceptInvitesFromPanel(data)));
     // Reschedule (Tools tab): this tab reads the channel afresh and starts the run; not while the
     // userscript is in the page, like the other runs (its answer says so to the panel too).
     onMessage('reschedule:list', () => rescheduleList());
@@ -256,6 +259,7 @@ export default defineContentScript({
     stop.add(installManualFill());
     stop.add(installQuickActions());
     stop.add(installDraftApply());
+    stop.add(installCollabSelect());
     installTitleMark();
     stop.add(() => setTitleMark(''));
     stop.add(installUnloadGuard());

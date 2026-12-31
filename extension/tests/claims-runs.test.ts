@@ -160,6 +160,60 @@ describe('Collab run', () => {
     expect(sw).toHaveBeenCalledWith({ handle: '@me2', name: 'Me 2' }, 'https://www.youtube.com/x');
   });
 
+  it('prefers the handle from the run that just finished over older stored collabLinks', () => {
+    const sw = vi.fn();
+    C.setChannelSwitcher(sw);
+    settings.autoAcceptInvite = true;
+    useMemoryClaims({
+      [`collabScan:${CH}`]: { date: '', total: 1, rows: [{ videoId: 'v', video: 'V' }] },
+      [`collabLinks:${CH}`]: {
+        '@oldchan': 'https://studio.youtube.com/channel/UColdchan0000000000000/collaboration/' + CH,
+        '@newchan': 'https://studio.youtube.com/channel/UCnewchan0000000000000/collaboration/' + CH,
+      },
+    }, async (op) => void ops.push(op));
+    saveState('channels', [
+      { id: 'UColdchan0000000000000', name: 'Old', avatar: '', handle: '@oldchan' },
+      { id: 'UCnewchan0000000000000', name: 'New', avatar: '', handle: '@newchan' },
+    ]);
+    C.setClaimsLock(noLock);
+    C.collabFromPanel({ videoIds: ['v'], handles: ['@newchan'] });
+    C.setCollabResult({ videoId: 'v', video: 'V', state: 'pending', msg: '' }, 'done', 'ok');
+    C.stopCollabRun();
+    expect(sw).toHaveBeenCalledWith(
+      { handle: '@newchan', name: 'New' },
+      'https://studio.youtube.com/channel/UCnewchan0000000000000/collaboration/' + CH,
+    );
+  });
+
+  it('matches your own channel by invitee channel ID even when its @handle was not stored yet', () => {
+    const sw = vi.fn();
+    C.setChannelSwitcher(sw);
+    settings.autoAcceptInvite = true;
+    const targetId = 'UCtarget00000000000000';
+    const link = `https://studio.youtube.com/channel/${targetId}/collaboration/${CH}`;
+    useMemoryClaims({
+      [`collabScan:${CH}`]: { date: '', total: 1, rows: [{ videoId: 'v', video: 'V' }] },
+      [`collabLinks:${CH}`]: { '@target': link },
+    }, async (op) => void ops.push(op));
+    saveState('channels', [{ id: targetId, name: 'Target Channel', avatar: '', handle: '' }]);
+    C.setClaimsLock(noLock);
+    C.collabFromPanel({ videoIds: ['v'], handles: ['@target'] });
+    C.setCollabResult({ videoId: 'v', video: 'V', state: 'pending', msg: '' }, 'done', 'ok');
+    C.stopCollabRun();
+    expect(sw).toHaveBeenCalledWith({ handle: '@target', name: 'Target Channel' }, link);
+  });
+
+  it('claims:acceptInvites switches to the requested channel (or opens directly when already on it)', () => {
+    const sw = vi.fn();
+    C.setChannelSwitcher(sw);
+    const targetId = 'UCtarget00000000000000';
+    const link = `https://studio.youtube.com/channel/${targetId}/collaboration/${CH}`;
+    useMemoryClaims({ [`collabLinks:${CH}`]: { '@target': link } }, async (op) => void ops.push(op));
+    saveState('channels', [{ id: targetId, name: 'Target Channel', avatar: '', handle: '' }]);
+    C.acceptInvitesFromPanel('@target');
+    expect(sw).toHaveBeenCalledWith({ handle: '@target', name: 'Target Channel' }, link);
+  });
+
   it('not with auto-accept off, nor while the upload queue has work', () => {
     const sw = vi.fn();
     C.setChannelSwitcher(sw);

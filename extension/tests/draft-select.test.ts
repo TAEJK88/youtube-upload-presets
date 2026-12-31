@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installDraftApply, tickedRows } from '../lib/studio/draft-select';
+import * as C from '../lib/claims/claims';
+import { load, useMemoryClaims } from '../lib/claims/store';
+import type { CollabScan } from '../lib/claims/types';
+import { installCollabSelect, installDraftApply, tickedRows, tickedVideos } from '../lib/studio/draft-select';
 import { setPageUi, type PageUi } from '../lib/studio/page-ui';
 import * as Q from '../lib/studio/queue-runner';
 
@@ -11,17 +14,18 @@ vi.mock('../lib/studio/queue-store', () => ({ persistQueue: vi.fn() }));
 // its id is in the thumbnail address, and it has an "Edit draft" button; a published row links
 // to /video/<id>/edit. A ticked box is ytcp-checkbox-lit with a `checked` attribute and an inner
 // [role=checkbox] with aria-checked "true"; the box itself has no aria-checked.
-const row = (o: { id: string; title: string; ticked: boolean; draft: boolean; length?: string }) => `
+const row = (o: { id: string; title: string; ticked: boolean; draft: boolean; length?: string; vis?: string }) => `
   <ytcp-video-row>
     <ytcp-checkbox-lit${o.ticked ? ' checked' : ''}><div role="checkbox" aria-checked="${o.ticked}"></div></ytcp-checkbox-lit>
     <img src="https://i.ytimg.com/vi/${o.id}/mqdefault.jpg"><span>${o.length ?? ''}</span>
     ${o.draft ? '' : `<a href="/video/${o.id}/edit">x</a>`}
     <span id="video-title">${o.title}</span>
+    ${o.vis ? `<span>${o.vis}</span>` : ''}
     ${o.draft ? '<ytcp-button><button>Edit draft</button></ytcp-button>' : ''}
   </ytcp-video-row>`;
 const list = (bar: boolean) => {
   document.body.innerHTML = (bar ? '<ytcp-bulk-actions><div id="header"><div class="label">3 selected</div><span class="toolbar-wrapper"><div class="toolbar"><ytcp-bulk-add-playlists>Add to playlist</ytcp-bulk-add-playlists><ytcp-select>More actions</ytcp-select></div></span></div></ytcp-bulk-actions>' : '') + [
-    row({ id: 'gj2dLpVL8Mw', title: 'TrapSoul Mix', ticked: true, draft: false, length: '55:39' }),
+    row({ id: 'gj2dLpVL8Mw', title: 'TrapSoul Mix', ticked: true, draft: false, length: '55:39', vis: 'Public' }),
     row({ id: 'exClnwv7QDo', title: '290126 1218', ticked: true, draft: true, length: '58:26' }),
     row({ id: 'vUQWpXgS1KM', title: '290126 1217', ticked: true, draft: true, length: '1:02:03' }),
     row({ id: 'aieN83iVUds', title: '290126 1224', ticked: false, draft: true, length: '55:41' }),
@@ -101,5 +105,51 @@ describe('Apply preset in Studio\'s selection bar', () => {
     expect(opened).toEqual(['queue after 0 toast(s)', 'queue after 2 toast(s)']);
     off();
     expect(button()).toBe(null); // the disposer takes the button away
+  });
+});
+
+describe('Collab in Studio\'s selection bar', () => {
+  const button = () => document.getElementById('ytup-collab-select') as HTMLButtonElement | null;
+
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    useMemoryClaims();
+  });
+
+  it('reads ticked non-draft videos (id, title, privacy, length) and counts skipped drafts', () => {
+    list(true);
+    expect(tickedVideos()).toEqual({
+      videos: [{ videoId: 'gj2dLpVL8Mw', video: 'TrapSoul Mix', privacy: 'public', length: 55 * 60 + 39 }],
+      drafts: 2,
+    });
+  });
+
+  it('shows 🤝 Collab (N) for ticked uploaded videos and sends them pre-picked to Tools → Collab', () => {
+    const shown: string[] = [];
+    C.setClaimsUi({ show: (v) => void shown.push(v), status() {}, log() {}, toast() {} });
+    list(true);
+    const off = installCollabSelect();
+    vi.advanceTimersByTime(1000);
+    expect(button()?.textContent).toBe('🤝 Collab (1)');
+    button()!.click();
+    expect(opened).toEqual(['claims after 0 toast(s)']);
+    expect(shown).toEqual(['collab']);
+    expect(toasts).toEqual(['Skipped 2 draft(s) (Collab works on uploaded videos only)']);
+    const scan = load<CollabScan | null>('collabScan:unknown', null);
+    expect(scan?.picked).toEqual(['gj2dLpVL8Mw']);
+    expect(scan?.rows).toEqual([{ videoId: 'gj2dLpVL8Mw', video: 'TrapSoul Mix', privacy: 'public', length: 55 * 60 + 39 }]);
+    off();
+    C.setClaimsUi(null);
+    expect(button()).toBe(null);
+  });
+
+  it('is hidden when only drafts are ticked', () => {
+    list(true);
+    document.querySelectorAll('ytcp-video-row')[0]!.querySelector('ytcp-checkbox-lit')!
+      .replaceWith(Object.assign(document.createElement('ytcp-checkbox-lit'), { innerHTML: '<div role="checkbox" aria-checked="false"></div>' }));
+    const off = installCollabSelect();
+    vi.advanceTimersByTime(1000);
+    expect(button()).toBe(null);
+    off();
   });
 });

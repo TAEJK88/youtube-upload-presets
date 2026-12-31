@@ -4,7 +4,7 @@ import { TXT } from './studio/txt';
 // Text matching and result reporting for collab invites. No DOM here.
 export const normText = (s: unknown) => String(s || '').replace(/\s+/g, ' ').trim();
 export const parseHandles = (v: unknown) =>
-  String(v || '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean).map((s) => (s.startsWith('@') ? s : '@' + s));
+  String(v || '').split(/[\s,]+/).map((s) => s.trim().replace(/^@+/, '')).filter(Boolean).map((s) => '@' + s);
 
 // A search row (#channel-info) has no fixed separator: "@handle", "@handle · 1.2K subscribers"
 // and "@handle\n1.2K subscribers" all occur. The handle must end on a non-handle character,

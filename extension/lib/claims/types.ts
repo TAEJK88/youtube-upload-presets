@@ -11,7 +11,7 @@ export interface ClaimScan { date: string; total: number; rows: ClaimRow[]; chan
 export interface AdsRow { videoId: string; video: string; privacy: string; length: number; ineligible: boolean; status: string }
 export interface AdsScan { date: string; total: number; rows: AdsRow[] }
 export interface CollabRow { videoId: string; video: string; privacy: string; length: number }
-export interface CollabScan { date: string; total: number; rows: CollabRow[] }
+export interface CollabScan { date: string; total: number; rows: CollabRow[]; picked?: string[] }
 export interface ResultEntry { state: string; msg: string; date: string }
 // `at`: a Reschedule item's new release time (ms).
 // `from` / `to`: a Rename item's title as the person saw it, and the new one.

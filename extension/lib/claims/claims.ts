@@ -15,10 +15,11 @@ import { USERSCRIPT_HERE, userscriptHere } from '../studio/userscript-here';
 import { parseTracks } from '../template';
 import type { RenameRow } from '../rename-titles';
 import { tracklistAt } from '../tracklist';
+import { inviteeOf } from '../panel/collab-pending';
 import { claimInfo, DEFAULTS, privacyOf, short, songNorm } from './core';
-import { count, load, save, write } from './store';
+import { count, flushClaims, load, save, write } from './store';
 import type {
-  AdsRow, AdsScan, Autopilot, ClaimRow, ClaimScan, ClaimsCfg, ClaimsCounts, ClaimsState, ClaimsStatus, ClaimsView, FollowUp, RenameHistory, ResultEntry, Run, RunItem, Songs,
+  AdsRow, AdsScan, Autopilot, ClaimRow, ClaimScan, ClaimsCfg, ClaimsCounts, ClaimsState, ClaimsStatus, ClaimsView, CollabRow, CollabScan, FollowUp, RenameHistory, ResultEntry, Run, RunItem, Songs,
 } from './types';
 import { yti } from './youtubei';
 
@@ -660,6 +661,31 @@ const switchToChannel: typeof switcher = (t, next) => {
       renderStatus();
     }
   }
+  // Videos ticked directly in Studio's Content table ("🤝 Collab (N)" in ytcp-bulk-actions):
+  // put them at the top of collabScan (keeping any other rows from a prior scan) and pre-tick them.
+  function pickCollabFromPage(rows: CollabRow[]): void {
+    if (!rows.length) return;
+    const prev = chGet<CollabScan | null>('collabScan', null);
+    const byPrev = new Map((prev?.rows || []).map((r) => [r.videoId, r]));
+    const pickedIds = new Set<string>();
+    const top: CollabRow[] = [];
+    for (const r of rows) {
+      if (pickedIds.has(r.videoId)) continue;
+      pickedIds.add(r.videoId);
+      const old = byPrev.get(r.videoId);
+      top.push({
+        videoId: r.videoId,
+        video: r.video || old?.video || r.videoId,
+        privacy: r.privacy || old?.privacy || '',
+        length: r.length || old?.length || 0,
+      });
+    }
+    const rest = (prev?.rows || []).filter((r) => !pickedIds.has(r.videoId));
+    const merged = [...top, ...rest];
+    chSet('collabScan', { date: new Date().toISOString(), total: merged.length, rows: merged, picked: [...pickedIds] });
+    log(L(`🤝 เลือก ${top.length} คลิปจากหน้าเนื้อหาแล้ว`, `🤝 Picked ${top.length} video(s) from Studio's Content list`), 'ok');
+    cui.show('collab');
+  }
   function startCollabRun(rows: { videoId: string; video: string }[], handles: string[]) {
     const tr = getRun();
     const ar = getAdsRun();
@@ -682,20 +708,29 @@ const switchToChannel: typeof switcher = (t, next) => {
     const summary = [L(`สำเร็จ ${done}`, `Done ${done}`), failed ? L(`ไม่สำเร็จ ${failed}`, `Failed ${failed}`) : '', left ? L(`ยังไม่ได้ทำ ${left}`, `Not done ${left}`) : ''].filter(Boolean).join(' · ');
     log(`${reason}: ${summary}`, 'ok');
     flash(reason, summary + L(' · อย่าลืมส่งลิงก์คำเชิญให้อีกฝ่าย (ปุ่ม 🤝 Collab)', ' · Remember to send the invite link (🤝 Collab button)'), failed ? 'err' : 'ok', 15000);
-    if (done) chainAcceptInvites();
+    if (done) chainAcceptInvites(run.handles);
   }
 
   // เชิญเสร็จแล้วงานยังไม่จบ — ลิงก์คำเชิญต้องมีคนเปิดและกดยอมรับ ถ้าช่องที่ถูกเชิญ
   // เป็นช่องของเราเองก็สลับไปช่องนั้นแล้วให้ watchInvite กดยอมรับให้ต่อได้เลย
   // (การสลับช่องมีผลกับทุกแท็บ Studio จึงไม่ทำระหว่างที่คิวอัปโหลดยังวิ่งอยู่)
-  function chainAcceptInvites() {
-    if (settings.autoAcceptInvite === false) return;
-    const links = Object.entries(collabLinks());
-    if (!links.length) return;
+  const ownChannelFor = (handle: string, link: string) => {
     const mine = loadState<{ id: string; name: string; handle?: string }[]>('channels', []);
+    const low = handle.toLowerCase();
+    const id = inviteeOf(link);
+    return mine.find((c) => (c.handle && c.handle.toLowerCase() === low) || (id && c.id === id));
+  };
+  function chainAcceptInvites(runHandles?: string[]) {
+    if (settings.autoAcceptInvite === false) return;
+    const all = Object.entries(collabLinks());
+    if (!all.length) return;
+    // Prefer the handles from the run that just finished, so an older collabLink on this channel
+    // doesn't hijack the switch when inviting a different own channel.
+    const want = new Set((runHandles || []).map((h) => h.toLowerCase()));
+    const ordered = want.size ? [...all.filter(([h]) => want.has(h.toLowerCase())), ...all.filter(([h]) => !want.has(h.toLowerCase()))] : all;
     // เลือกเฉพาะช่องที่อยู่ในรายการช่องของเราเอง — ช่องคนอื่นเราสลับไปไม่ได้อยู่แล้ว
-    const target = links
-      .map(([handle, link]) => ({ handle, link, chan: mine.find((c) => c.handle && c.handle.toLowerCase() === handle.toLowerCase()) }))
+    const target = ordered
+      .map(([handle, link]) => ({ handle, link, chan: ownChannelFor(handle, link) }))
       .find((x) => x.chan && x.chan.id !== currentChannel());
     if (!target) return;
     if (uploadBusy()) {
@@ -722,10 +757,13 @@ const switchToChannel: typeof switcher = (t, next) => {
     if (!location.pathname.startsWith(`/video/${item.videoId}/edit`)) {
       if (uploadBusy()) { setCollabStage(-1, L('⏸ รอคิวอัปโหลดเสร็จก่อน (ต้องเปลี่ยนหน้า) — อัปหรือลบคลิปที่ยังรออยู่ในคิวออก', '⏸ Waiting for the upload queue to finish (page change needed) — upload or remove the videos still waiting in the queue')); collabBusy = false; return; }
       setCollabStage(0, L('กำลังเปิดหน้ารายละเอียดของคลิป…', 'Opening the video details page…'));
+      await Promise.race([flushClaims().catch(() => {}), sleep(2000)]);
+      if (!(getCollabRun() || {} as Partial<Run>).active) { collabBusy = false; return; }
       location.href = `/video/${item.videoId}/edit`;
       setTimeout(() => { collabBusy = false; }, 15000); // ถ้าเปลี่ยนหน้าไม่สำเร็จ (เช่นกด Stay ใน Leave site?) ให้ลองใหม่ได้
       return;
     }
+    let dirty = false;
     try {
       const page = await waitFor(() => { const p = document.querySelector(SEL.detailsSection); return p && visible(p) ? p : null; }, 25000);
       if (!page) throw new Error(L('ไม่พบหน้ารายละเอียดคลิป', 'Video details page not found'));
@@ -734,15 +772,20 @@ const switchToChannel: typeof switcher = (t, next) => {
       const r = await inviteCollaborators(run.handles!, page);
       // เก็บลิงก์ไว้เสมอ แม้บันทึกไม่สำเร็จ — ลิงก์ผูกกับช่อง ไม่ได้ผูกกับคลิป
       if (r.links.length) chMerge('collabLinks', Object.fromEntries(r.links.map((x) => [x.handle, x.link])));
-      if (r.links.length && r.saved) {
+      if (r.links.length && r.saved && getCollabRun()?.active) {
         setCollabStage(2, L('กด Save…', 'Clicking Save…'));
         // หน้าแก้ไขคลิป: ปุ่ม Save ของหน้าอาจเปิดให้กดช้า — รอสูงสุด 8 วิ
         // (ถ้าไม่เปิดเลย = ไม่มีอะไรค้างให้บันทึก เพราะหน้าต่างเชิญปิดไปเรียบร้อยแล้ว)
         const sv: any = await waitFor(() => { const x = document.querySelector(SEL.studioSaveHost); return x && visible(x) && !isDisabled(x) ? x : null; }, 8000);
         if (sv) {
           (sv.querySelector('button') || sv).click();
-          const saved = await waitFor(() => { const x = document.querySelector(SEL.studioSaveHost); return x && isDisabled(x); }, 20000);
-          if (!saved) { r.saved = false; r.errors.push(L('กด Save ของหน้าแล้วแต่ยังไม่บันทึก', 'Clicked the page Save but it did not save')); }
+          // Studio's Save can take longer than 20 s to land (same 60 s wait as Reschedule/Rename).
+          const saved = await waitFor(() => { const x = document.querySelector(SEL.studioSaveHost); return x && isDisabled(x); }, 60000);
+          if (!saved) {
+            r.saved = false;
+            dirty = true;
+            r.errors.push(L('กด Save ของหน้าแล้วแต่ยังไม่บันทึก', 'Clicked the page Save but it did not save'));
+          }
         }
       }
       // หน้าต่างเชิญค้างอยู่จะบังหน้าถัดไป — ปิดให้เรียบร้อยก่อนเปลี่ยนหน้า
@@ -752,6 +795,14 @@ const switchToChannel: typeof switcher = (t, next) => {
       }
       const out = inviteOutcome(r);
       setCollabResult(item, out.state, out.msg);
+      if (dirty) {
+        // Never navigate away from unsaved changes: "Leave site?" would hold the next page.
+        const why = L(`${item.video} มีการแก้ไขที่ยังไม่บันทึกใน Studio — ตรวจที่นั่น`, `${item.video} has unsaved changes in Studio, check it there`);
+        if (getCollabRun()?.active) stopCollabRun(why);
+        else log(why, 'err');
+        collabBusy = false;
+        return;
+      }
     } catch (e: any) {
       setCollabResult(item, 'failed', e.message);
     }
@@ -1572,6 +1623,26 @@ export function collabFromPanel(d: unknown): void {
   if (getCollabRun()?.active) return stillRunning(L('ยังเชิญชุดก่อนไม่เสร็จ — รอให้เสร็จหรือกดหยุดก่อน', 'Previous invites are still running — wait for them to finish or press Stop first'));
   startCollabRun(rows, v.handles);
 }
+// claims:acceptInvites — the Collab list's "Accept now" for one invited channel (P5-invite-two-step):
+// chainAcceptInvites() for that @handle, also when the run that invited it ended long ago.
+export function acceptInvitesFromPanel(handle: unknown): void {
+  if (typeof handle !== 'string' || !isHandle(handle)) return;
+  const low = handle.toLowerCase();
+  const link = Object.entries(collabLinks()).find(([h]) => h.toLowerCase() === low)?.[1];
+  const chan = link ? ownChannelFor(handle, link) : undefined;
+  if (!link || !chan) return log(L(`${handle} ไม่อยู่ในรายการช่องของคุณ — คัดลอกลิงก์คำเชิญส่งให้เจ้าของช่องแทน`, `${handle} is not one of your channels — copy the invite link and send it to its owner`), 'warn');
+  // A switch, or opening the link, leaves this page: not in the middle of a run on it.
+  if (otherJobBusy('')) return log(L('ยังมีงานตัดลิขสิทธิ์/โฆษณา/Collab อยู่ — รอให้เสร็จหรือกดหยุดก่อนแล้วค่อยไปกดยอมรับคำเชิญ', 'A trim/ads/Collab job is still running — wait for it or press Stop before accepting the invite'), 'warn');
+  if (uploadBusy()) return log(L('คิวอัปโหลดยังวิ่งอยู่ — ยังไม่สลับช่องไปกดยอมรับคำเชิญ', 'Upload queue is running — not switching channels to accept the invite yet'), 'warn');
+  // Already on the invited channel: no switch, the link opens here.
+  if (chan.id === currentChannel()) {
+    log(L(`เปิดลิงก์คำเชิญของ ${handle}…`, `Opening ${handle}'s invite link…`), 'ok');
+    location.href = link;
+    return;
+  }
+  log(L(`สลับไปช่อง ${handle} เพื่อกดยอมรับคำเชิญ…`, `Switching to ${handle} to accept the invite…`), 'ok');
+  switchToChannel({ handle, name: chan.name }, link);
+}
 // claims:stop — UI.stopBtn (6193).
 export function stopAll(): void {
   stopGen++;
@@ -1672,7 +1743,7 @@ export function startScan(what: unknown): void {
 
 export {
   cfg, saveCfg, studioIsEnglish, currentChannel, channelName, chGet, chSet, chMerge, chList, chRunItem, invalidateCounts, getCounts,
-  scanning, scanProg, listVideos, listScheduled, listForRename, titleOf, startRenameRun, scanClaims, getSongs, adsScanning, scanAds, collabScanning, collabBusy, scanCollab,
+  scanning, scanProg, listVideos, listScheduled, listForRename, titleOf, startRenameRun, scanClaims, getSongs, adsScanning, scanAds, collabScanning, collabBusy, scanCollab, pickCollabFromPage,
   getRun, setRun, getAdsRun, setAdsRun, getCollabRun, setCollabRun, collabLinks, fuGet, fuSet, fuCount, fuBusy, fuNext,
   getAP, setAP, apBusy, trimStage, adsStage, collabStage, workerHere, setTrimStage, setAdsStage, setCollabStage, flash, dur,
   computeStatus, log, startRescheduleRun, reschedStep, reschedStage, renameStep, stopRenameRun,

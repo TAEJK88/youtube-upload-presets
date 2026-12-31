@@ -17,6 +17,8 @@ export interface SwitchEnv {
   console: Pick<Console, 'info'>;
   getValue: <T>(key: string, fallback?: T) => T;
   setValue: (key: string, value: unknown) => void;
+  // Wait for queued async storage writes to settle before navigating away (tests omit it).
+  flush?: () => Promise<void>;
 }
 
 // ===== สลับช่องให้อัตโนมัติ =====
@@ -29,9 +31,19 @@ export const SWITCH_KEY = 'pendingChannelSwitch';
 export const SWITCHED_KEY = 'channelSwitchedAt';
 export const ACCEPT_ROUND_KEY = 'inviteAcceptRound'; // นับรอบการเปิดลิงก์คำเชิญซ้ำเพื่อรับคลิปถัดไป
 export const SWITCH_TTL = 180000;
+const FLUSH_MAX_MS = 2000;
+
+export function afterFlush(flush: (() => Promise<void>) | undefined, fn: () => void): void {
+  if (!flush) return fn();
+  let done = false;
+  const run = () => { if (!done) { done = true; fn(); } };
+  const t = setTimeout(run, FLUSH_MAX_MS);
+  void flush().catch(() => {}).finally(() => { clearTimeout(t); run(); });
+}
 
 export function createChannelSwitch(env: SwitchEnv) {
   const { document, location, setInterval, clearInterval, console, getValue, setValue } = env;
+  const go = (url: string) => afterFlush(env.flush, () => { location.href = url; });
 const pendingSwitch = () => {
   const p = getValue<PendingSwitch | null>(SWITCH_KEY, null);
   return p && Date.now() - (p.at || 0) < SWITCH_TTL ? p : null;
@@ -40,7 +52,7 @@ const clearSwitch = () => setValue(SWITCH_KEY, null);
 // target: { handle?, name? } · next: URL เต็มที่จะไปต่อหลังสลับช่องเสร็จ
 function switchToChannel(target: { handle?: string; name?: string }, next: string) {
   setValue(SWITCH_KEY, Object.assign({ at: Date.now(), next }, target));
-  location.href = 'https://www.youtube.com/channel_switcher?next=' + encodeURIComponent(next);
+  go('https://www.youtube.com/channel_switcher?next=' + encodeURIComponent(next));
 }
 
 // อยู่ในหน้าสลับช่อง: กดช่องที่ค้างไว้ให้เอง แล้ว YouTube จะพาไปที่ next ต่อ
@@ -78,7 +90,7 @@ function watchChannelSwitcher() {
     // ได้ ทั้งที่สลับช่องสำเร็จแล้ว — จดไว้ว่าเพิ่งสลับ เพื่อให้โหลดซ้ำให้เองถ้าเจอหน้านั้น
     setValue(SWITCHED_KEY, { at: Date.now(), tries: 0, next: want.next || '' });
     say(`switching to ${want.handle || want.name}`);
-    (row.querySelector<HTMLElement>(SEL.switcherItemClick) || row).click();
+    afterFlush(env.flush, () => (row.querySelector<HTMLElement>(SEL.switcherItemClick) || row).click());
   }, 500);
 }
 // เพิ่งสลับช่องแล้วเจอหน้า Oops = session ใหม่ยังตามมาไม่ทัน โหลดหน้าเดิมซ้ำก็ผ่าน
@@ -108,7 +120,7 @@ function recoverAfterSwitch() {
       if ((s.tries || 0) < 3 && here !== home) {
         setValue(SWITCHED_KEY, { at: s.at, tries: 3, next: s.next || '' });
         say('still no permission after retrying — going to the Studio home page');
-        location.href = home;
+        go(home);
         return;
       }
       setValue(SWITCHED_KEY, null);
@@ -117,7 +129,7 @@ function recoverAfterSwitch() {
     }
     setValue(SWITCHED_KEY, { at: s.at, tries: (s.tries || 0) + 1, next: s.next || '' });
     say('switched but the page says no permission — retrying on a clean URL');
-    location.href = clean;
+    go(clean);
   }, 500);
 }
   return { pendingSwitch, clearSwitch, switchToChannel, watchChannelSwitcher, recoverAfterSwitch };
