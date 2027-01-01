@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { pageQuiet } from '../lib/studio/page-quiet';
+import { noteUploads, pageNow, pageQuiet } from '../lib/studio/page-quiet';
 
 const CH = '/channel/UCaaaaaaaaaaaaaaaaaaaaaa';
 const at = (path: string) => (window as unknown as { happyDOM: { setURL(u: string): void } }).happyDOM.setURL(`https://studio.youtube.com${path}`);
@@ -31,4 +31,26 @@ describe('pageQuiet', () => {
     document.body.innerHTML = '<ytcp-bulk-actions></ytcp-bulk-actions>';
     expect(pageQuiet()).toBe(false);
   });
+});
+
+describe('pageNow: where a round under way finds the page', () => {
+  it('its own invite pages and lists are free, a page to work on is not', () => {
+    document.body.innerHTML = '<ytcp-dialog></ytcp-dialog><input>';
+    for (const p of [CH, `${CH}/collaboration/UCb`, `${CH}/videos/upload?d=acd&v=1&inviterChannelId=UCb`]) { at(p); expect(pageNow()).toBe('free'); }
+    document.querySelector('input')!.focus();
+    expect(pageNow()).toBe('typing');
+    at('/video/abc/edit');
+    expect(pageNow()).toBe('left');
+  });
+});
+
+// Last: what it notes holds until the page loads again.
+it('a page where an upload dialog was open is not left by itself, also after it closed', () => {
+  at(CH);
+  document.body.innerHTML = '<ytcp-uploads-dialog><tp-yt-paper-dialog></tp-yt-paper-dialog></ytcp-uploads-dialog>';
+  const d = document.querySelector('tp-yt-paper-dialog') as HTMLElement;
+  Object.defineProperty(d, 'offsetParent', { value: document.body });
+  noteUploads();
+  document.body.innerHTML = '';
+  expect(pageQuiet()).toBe(false);
 });

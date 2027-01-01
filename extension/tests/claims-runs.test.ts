@@ -561,7 +561,7 @@ describe('an invited channel accepts its own waiting invites', () => {
     const visit = round({ tried: () => now });
     goTo(`/channel/${CH}/videos/upload?d=acd&v=v&inviterChannelId=${X}`);
     C.acceptWaitingFromPanel();
-    expect(visit).toHaveBeenCalledWith([item], CH, expect.any(String), `https://studio.youtube.com/channel/${CH}`);
+    expect(visit).toHaveBeenCalledWith([item], CH, expect.any(String), `https://studio.youtube.com/channel/${CH}`, true);
   });
   it('"Accept now" says why it does not go', () => {
     const visit = round();

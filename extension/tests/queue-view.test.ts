@@ -52,6 +52,7 @@ describe('queueView', () => {
     // the panel would read that as "no userscript here" instead of asking for a reload.
     // 4 since the state has `wait` and `paused` (P5-upload-batches, P5-daily-limit): an older tab
     // would send neither, and the panel would show a queue paused at the daily limit as idle.
+    // 5 since a tab's state lists the invites its channel has not accepted (`invited`).
     expect(PROTOCOL).toBe(5);
   });
 

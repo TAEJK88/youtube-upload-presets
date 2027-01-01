@@ -3,6 +3,15 @@
 The version is `version` in `package.json` (the manifest's version). A release is the tag
 `v<version>` on GitHub with the zip attached.
 
+## Unreleased
+
+- **Waiting invites accepted when you open the invited channel.** Tools → Collab has a switch,
+  "Auto-accept waiting collab invites" (off at first, one for all your channels). With it on, a
+  channel you invited accepts what waits when you open it in Studio, then goes back to the page you
+  were on. It starts only from the dashboard, Content or Analytics, never during an upload or while
+  you type or edit, and tries each batch of invites once. What still waits is listed there, with
+  **Accept now**. It knows the invites sent with this extension in this Chrome profile.
+
 ## 5.2.8 — 2026-12-31
 
 Collab remembers your channels and accepts the invites on all of them. To update, follow README,

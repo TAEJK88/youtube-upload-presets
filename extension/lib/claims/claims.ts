@@ -1,13 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Studio's answers, as the userscript read them */
 import { noAcceptRun, type AcceptDeps, type AcceptRun } from '../accept-run';
-import { INVITE_URL, inviteOutcome, parseHandles } from '../collab';
+import { inviteOutcome, parseHandles } from '../collab';
 import { L, locale } from '../i18n';
 import { PROTOCOL } from '../messages';
 import { cachedCfg, chanLabel, getChannel } from '../studio/channel';
 import { clickByText, clickIn, shownDialog, sleep as sleepFor, waitFor as waitUntil } from '../studio/automation';
 import { inviteCollaborators } from '../studio/collab';
 import { otherTabRunning, queue, refreshChanSched, running, scheduleProblem, uploadOf } from '../studio/queue-runner';
-import { pageQuiet } from '../studio/page-quiet';
+import { noteUploads, pageNow, pageQuiet } from '../studio/page-quiet';
 import { renameOnEditPage } from '../studio/rename-page';
 import { scheduleOnEditPage, unsavedChanges } from '../studio/reschedule-page';
 import { SEL } from '../studio/sel';
@@ -17,7 +17,7 @@ import { USERSCRIPT_HERE, userscriptHere } from '../studio/userscript-here';
 import { parseTracks } from '../template';
 import type { RenameRow } from '../rename-titles';
 import { tracklistAt } from '../tracklist';
-import type { AcceptItem, AcceptQueue } from '../invite-keys';
+import { onInvitePage, type AcceptItem, type AcceptQueue } from '../invite-keys';
 import { inviteeOf, invitedHandles } from '../panel/collab-pending';
 import { waitingInvites, type InviterData, type WaitingInvites } from '../waiting-invites';
 import { claimInfo, DEFAULTS, privacyOf, short, songNorm } from './core';
@@ -772,18 +772,18 @@ const switchToChannel: typeof switcher = (t, next) => {
     invitedKept = { at: Date.now(), ch, list };
     return list;
   }
-  function visitInvites(list: WaitingInvites[]): boolean {
+  function visitInvites(list: WaitingInvites[], asked = false): boolean {
     const here = currentChannel();
     const items = list.map((w) => ({ handle: w.name, name: w.name, channel: here, inviter: w.inviter, link: w.link, videoIds: w.videoIds }));
     // started on an invite page (Accept now): back there would only open the invite again
-    const back = INVITE_URL.test(location.pathname + location.search) ? `https://studio.youtube.com/channel/${here}` : location.href;
-    if (!acceptRun.visit(items, here, channelName(), back)) return false;
+    const back = onInvitePage(location) ? `https://studio.youtube.com/channel/${here}` : location.href;
+    if (!acceptRun.visit(items, here, channelName(), back, asked)) return false;
     log(L(`🤝 กำลังยอมรับคำเชิญที่รออยู่จาก ${items.map((i) => i.name).join(', ')}`, `🤝 Accepting the invites waiting from ${items.map((i) => i.name).join(', ')}`), 'ok');
     return true;
   }
   // By itself once per batch: again only when a video was invited after the last try.
   function autoAcceptHere(): void {
-    if (!settings.collabAutoAccept || settings.autoAcceptInvite === false || userscriptHere()) return;
+    if (!settings.collabAutoAccept || settings.autoAcceptInvite === false || otherTabRunning() || userscriptHere()) return;
     const ch = currentChannel();
     const list = invitedHere().filter((w) => {
       const tried = acceptRun.tried(ch, w.inviter);
@@ -794,6 +794,7 @@ const switchToChannel: typeof switcher = (t, next) => {
   // What the round asks this module (the content script adds the invite watcher's part).
   const acceptDeps: Omit<AcceptDeps, 'visitEnded' | 'halt'> = {
     here: () => currentChannel(),
+    page: pageNow,
     switchTo: (t, next) => switchToChannel(t, next),
     mayLeave: async () => !userscriptHere() && !acceptBlocked() && !scanning && !adsScanning && !collabScanning && (await claimLock()) && !acceptBlocked(), // an upload may have started while the lock was asked for
     ended: (q) => {
@@ -1664,6 +1665,7 @@ let tickFailed = false;
 export function claimsTick(): void {
   try {
     resendSettled();
+    noteUploads();
     tick();
     settleLock();
   } catch (e) {
@@ -1742,9 +1744,9 @@ export function acceptWaitingFromPanel(): void {
   const list = invitedHere();
   if (!list.length) return;
   if (settings.autoAcceptInvite === false) return log(L('เปิด "กดยอมรับคำเชิญสิทธิ์ช่องให้อัตโนมัติ" ในแท็บตั้งค่าก่อน', 'Turn on "Auto-accept channel permission invites" in Settings first'), 'warn');
-  if (otherJobBusy('') || scanning || adsScanning || collabScanning) return log(L('ยังมีงานอื่นทำงานอยู่ — รอให้เสร็จหรือกดหยุดก่อนแล้วค่อยยอมรับคำเชิญ', 'Another job is still running — wait for it or press Stop before accepting the invites'), 'warn');
+  if (otherJobBusy('') || otherTabRunning() || scanning || adsScanning || collabScanning) return log(L('ยังมีงานอื่นทำงานอยู่ — รอให้เสร็จหรือกดหยุดก่อนแล้วค่อยยอมรับคำเชิญ', 'Another job is still running — wait for it or press Stop before accepting the invites'), 'warn');
   if (uploadBusy()) return log(L('คิวอัปโหลดยังวิ่งอยู่ — รอให้เสร็จก่อนแล้วค่อยยอมรับคำเชิญ', 'Upload queue is running — wait for it before accepting the invites'), 'warn');
-  if (!visitInvites(list)) log(L('กำลังสลับช่องอยู่ — ลองอีกครั้งในอีกสักครู่', 'A channel switch is still going on — try again in a moment'), 'warn');
+  if (!visitInvites(list, true)) log(L('กำลังสลับช่องอยู่ — ลองอีกครั้งในอีกสักครู่', 'A channel switch is still going on — try again in a moment'), 'warn');
 }
 // claims:stop — UI.stopBtn (6193).
 export function stopAll(): void {
