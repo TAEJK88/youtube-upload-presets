@@ -3,7 +3,7 @@ import { stopOnInvalidated } from '@/lib/content-lifecycle';
 import { createAcceptRun } from '@/lib/accept-run';
 import { createChannelSwitch } from '@/lib/channel-switch';
 import {
-  acceptDeps, acceptInvitesFromPanel, adsFromPanel, autopilotDue, claimsState, collabFromPanel, initClaimsLock, installBackGuard, installConfirmWatch, setCfgRefresh, setAcceptRun, setChannelSwitcher, setClaimsLock,
+  acceptDeps, acceptInvitesFromPanel, acceptWaitingFromPanel, adsFromPanel, autopilotDue, claimsState, collabFromPanel, initClaimsLock, installBackGuard, installConfirmWatch, setCfgRefresh, setAcceptRun, setChannelSwitcher, setClaimsLock,
   setClaimsUi, stopAll, trimFromPanel,
 } from '@/lib/claims/claims';
 import { createClaimsPage } from '@/lib/claims/page';
@@ -157,6 +157,7 @@ export default defineContentScript({
     onMessage('claims:ads', ({ data }) => unlessUserscript(() => adsFromPanel(data)));
     onMessage('claims:collab', ({ data }) => unlessUserscript(() => collabFromPanel(data)));
     onMessage('claims:acceptInvites', ({ data }) => unlessUserscript(() => acceptInvitesFromPanel(data)));
+    onMessage('claims:acceptWaiting', () => unlessUserscript(() => acceptWaitingFromPanel()));
     // Reschedule (Tools tab): this tab reads the channel afresh and starts the run; not while the
     // userscript is in the page, like the other runs (its answer says so to the panel too).
     onMessage('reschedule:list', () => rescheduleList());

@@ -55,6 +55,7 @@ export interface ClaimsState {
   busyScan: boolean;
   waiting: number; // fuCount(): claims waiting for a follow-up trim
   workerHere: boolean; // no other Studio tab holds the runner lock
+  invited: { inviter: string; name: string; videos: number }[]; // Collab invites this channel has not accepted yet
 }
 export interface ClaimsLogLine { at: number; msg: string; type: string }
 export type ClaimsView = 'claims' | 'ads' | 'collab';

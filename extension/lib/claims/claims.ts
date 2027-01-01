@@ -1,12 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Studio's answers, as the userscript read them */
 import { noAcceptRun, type AcceptDeps, type AcceptRun } from '../accept-run';
-import { inviteOutcome, parseHandles } from '../collab';
+import { INVITE_URL, inviteOutcome, parseHandles } from '../collab';
 import { L, locale } from '../i18n';
 import { PROTOCOL } from '../messages';
 import { cachedCfg, chanLabel, getChannel } from '../studio/channel';
 import { clickByText, clickIn, shownDialog, sleep as sleepFor, waitFor as waitUntil } from '../studio/automation';
 import { inviteCollaborators } from '../studio/collab';
 import { otherTabRunning, queue, refreshChanSched, running, scheduleProblem, uploadOf } from '../studio/queue-runner';
+import { pageQuiet } from '../studio/page-quiet';
 import { renameOnEditPage } from '../studio/rename-page';
 import { scheduleOnEditPage, unsavedChanges } from '../studio/reschedule-page';
 import { SEL } from '../studio/sel';
@@ -18,8 +19,9 @@ import type { RenameRow } from '../rename-titles';
 import { tracklistAt } from '../tracklist';
 import type { AcceptItem, AcceptQueue } from '../invite-keys';
 import { inviteeOf, invitedHandles } from '../panel/collab-pending';
+import { waitingInvites, type InviterData, type WaitingInvites } from '../waiting-invites';
 import { claimInfo, DEFAULTS, privacyOf, short, songNorm } from './core';
-import { count, flushClaims, load, save, write } from './store';
+import { count, flushClaims, load, save, storedKeys, write } from './store';
 import type {
   AdsRow, AdsScan, Autopilot, ClaimRow, ClaimScan, ClaimsCfg, ClaimsCounts, ClaimsState, ClaimsStatus, ClaimsView, CollabRow, CollabScan, FollowUp, RenameHistory, ResultEntry, Run, RunItem, Songs,
 } from './types';
@@ -749,6 +751,46 @@ const switchToChannel: typeof switcher = (t, next) => {
     log(L(`🤝 จะไปกดยอมรับคำเชิญให้ทีละช่อง: ${items.map((i) => i.handle).join(', ')}`, `🤝 Accepting the invites on each channel: ${items.map((i) => i.handle).join(', ')}`), 'ok');
     acceptRun.start(items, here, { handle: getChannel().handle || mine?.handle || '', name: channelName() });
   }
+  // The other way round: this channel was invited, and accepts for itself (lib/waiting-invites.ts).
+  // Asked on every tick and state push, over every inviting channel's results: kept for a moment.
+  const INVITED_TTL = 3000;
+  let invitedKept: { at: number; ch: string; list: WaitingInvites[] } | null = null;
+  function invitedHere(): WaitingInvites[] {
+    const ch = currentChannel();
+    if (ch === 'unknown') return [];
+    if (invitedKept?.ch === ch && Math.abs(Date.now() - invitedKept.at) < INVITED_TTL) return invitedKept.list; // (the clock may be set back)
+    const PREFIX = 'collabLinks:';
+    const names = loadState<{ id: string; name: string; handle?: string }[]>('channels', []);
+    const from = storedKeys().filter((k) => k.startsWith(PREFIX)).flatMap((k): InviterData[] => {
+      const id = k.slice(PREFIX.length);
+      const links = load<Record<string, string>>(k, {}) || {};
+      if (id === ch || !Object.values(links).some((l) => inviteeOf(l) === ch)) return [];
+      const c = names.find((x) => x.id === id);
+      return [{ id, name: c?.handle || c?.name || id, links, results: load<Record<string, ResultEntry>>('collabResults:' + id, {}) || {} }];
+    });
+    const list = waitingInvites(ch, from, acceptRun.accepted());
+    invitedKept = { at: Date.now(), ch, list };
+    return list;
+  }
+  function visitInvites(list: WaitingInvites[]): boolean {
+    const here = currentChannel();
+    const items = list.map((w) => ({ handle: w.name, name: w.name, channel: here, inviter: w.inviter, link: w.link, videoIds: w.videoIds }));
+    // started on an invite page (Accept now): back there would only open the invite again
+    const back = INVITE_URL.test(location.pathname + location.search) ? `https://studio.youtube.com/channel/${here}` : location.href;
+    if (!acceptRun.visit(items, here, channelName(), back)) return false;
+    log(L(`🤝 กำลังยอมรับคำเชิญที่รออยู่จาก ${items.map((i) => i.name).join(', ')}`, `🤝 Accepting the invites waiting from ${items.map((i) => i.name).join(', ')}`), 'ok');
+    return true;
+  }
+  // By itself once per batch: again only when a video was invited after the last try.
+  function autoAcceptHere(): void {
+    if (!settings.collabAutoAccept || settings.autoAcceptInvite === false || userscriptHere()) return;
+    const ch = currentChannel();
+    const list = invitedHere().filter((w) => {
+      const tried = acceptRun.tried(ch, w.inviter);
+      return !tried || w.newest > tried;
+    });
+    if (list.length && pageQuiet()) visitInvites(list);
+  }
   // What the round asks this module (the content script adds the invite watcher's part).
   const acceptDeps: Omit<AcceptDeps, 'visitEnded' | 'halt'> = {
     here: () => currentChannel(),
@@ -757,10 +799,11 @@ const switchToChannel: typeof switcher = (t, next) => {
     ended: (q) => {
       const ok = q.items.filter((i) => i.state === 'done').length;
       const left = q.items.filter((i) => i.state !== 'done').map((i) => i.handle).join(', ');
-      const title = L(`ยอมรับคำเชิญแล้ว ${ok} จาก ${q.items.length} ช่อง`, `Invites accepted on ${ok} of ${q.items.length} channels`);
+      const title = q.back ? L(`ยอมรับคำเชิญจาก ${ok} ใน ${q.items.length} ช่องแล้ว`, `Invites accepted from ${ok} of ${q.items.length} channels`)
+        : L(`ยอมรับคำเชิญแล้ว ${ok} จาก ${q.items.length} ช่อง`, `Invites accepted on ${ok} of ${q.items.length} channels`);
       const detail = [
         left ? L(`ยังไม่ยืนยันว่ารับครบ: ${left} · กด "ไปกดยอมรับ" ในหน้า Collab เพื่อลองอีกครั้ง`, `Not confirmed: ${left} · press "Accept now" in the Collab list to try again`) : '',
-        q.from !== currentChannel() ? L(`กลับไปช่อง ${q.home.name} ไม่ได้ — สลับกลับเอง`, `Couldn't go back to ${q.home.name} — switch back yourself`) : '',
+        !q.back && q.from !== currentChannel() ? L(`กลับไปช่อง ${q.home.name} ไม่ได้ — สลับกลับเอง`, `Couldn't go back to ${q.home.name} — switch back yourself`) : '',
       ].filter(Boolean).join('\n');
       log([title, detail].filter(Boolean).join(' · '), left ? 'warn' : 'ok');
       flash(title, detail, left ? 'err' : 'ok', 15000);
@@ -773,6 +816,8 @@ const switchToChannel: typeof switcher = (t, next) => {
     done: (h) => L(`🤝 ${h} ยอมรับแล้ว`, `🤝 ${h} accepted`),
     failed: (h) => L(`⚠️ ${h} ยังไม่ยืนยัน`, `⚠️ ${h} not confirmed`),
   };
+  // A visit round opens a link on the same channel: no switch to speak of.
+  const acceptLine = (q: AcceptQueue, i: AcceptItem) => (q.back && i.state === 'switching' ? L(`⏳ ${i.handle} กำลังเปิดคำเชิญ…`, `⏳ ${i.handle} opening the invite…`) : ACCEPT_LINE[i.state](i.handle));
   function acceptStatus(q: AcceptQueue): ClaimsStatus {
     const n = q.items.length;
     const fin = q.items.filter((i) => i.state === 'done' || i.state === 'failed').length;
@@ -780,7 +825,7 @@ const switchToChannel: typeof switcher = (t, next) => {
     return {
       icon: '🤝', kind: wait ? 'wait' : 'busy', progress: fin / n,
       title: q.returning || fin === n ? L(`ยอมรับครบแล้ว กำลังกลับไป ${q.home.name}`, `Going back to ${q.home.name}`) : L(`กำลังยอมรับคำเชิญ ช่อง ${fin + 1} จาก ${n}`, `Accepting invites: channel ${fin + 1} of ${n}`),
-      detail: [wait ? L('⏸ รอคิวอัปโหลดเสร็จก่อน — อัปหรือลบคลิปที่ยังรออยู่ในคิวออก', '⏸ Waiting for the upload queue to finish — upload or remove the videos still waiting in the queue') : '', ...q.items.map((i) => ACCEPT_LINE[i.state](i.handle))].filter(Boolean).join('\n'),
+      detail: [wait ? L('⏸ รอคิวอัปโหลดเสร็จก่อน — อัปหรือลบคลิปที่ยังรออยู่ในคิวออก', '⏸ Waiting for the upload queue to finish — upload or remove the videos still waiting in the queue') : '', ...q.items.map((i) => acceptLine(q, i))].filter(Boolean).join('\n'),
     };
   }
   function setCollabResult(item: RunItem, state: string, msg: string) {
@@ -1551,6 +1596,7 @@ const switchToChannel: typeof switcher = (t, next) => {
     const ap = getAP();
     if (ready && canNavigate && !adsRunning && !adsScanning && ap.on && !running2 && !apBusy && !scanning && Date.now() >= (ap.next || 0)) apCycle();
     if (ready && canNavigate && !adsRunning && !adsScanning && !running2 && !apBusy && !scanning && !fuBusy && Date.now() >= fuNext && fuCount()) fuCheck();
+    if (ready && canNavigate && !adsRunning && !running2 && !busy && !apBusy && !fuBusy && !trimStarting) autoAcceptHere();
     if (ready && canNavigate && running2 && !trimBusy && !adsBusy && !collabBusy && !trimStarting) {
       trimStarting = true;
       setTimeout(() => { trimStarting = false; trimStep(); }, 2500);
@@ -1691,6 +1737,15 @@ export function acceptInvitesFromPanel(handle: unknown): void {
   log(L(`สลับไปช่อง ${handle} เพื่อกดยอมรับคำเชิญ…`, `Switching to ${handle} to accept the invite…`), 'ok');
   switchToChannel({ handle, name: chan.name }, link);
 }
+// claims:acceptWaiting — "Accept now" on the invited channel itself: everything that waits, tried or not.
+export function acceptWaitingFromPanel(): void {
+  const list = invitedHere();
+  if (!list.length) return;
+  if (settings.autoAcceptInvite === false) return log(L('เปิด "กดยอมรับคำเชิญสิทธิ์ช่องให้อัตโนมัติ" ในแท็บตั้งค่าก่อน', 'Turn on "Auto-accept channel permission invites" in Settings first'), 'warn');
+  if (otherJobBusy('') || scanning || adsScanning || collabScanning) return log(L('ยังมีงานอื่นทำงานอยู่ — รอให้เสร็จหรือกดหยุดก่อนแล้วค่อยยอมรับคำเชิญ', 'Another job is still running — wait for it or press Stop before accepting the invites'), 'warn');
+  if (uploadBusy()) return log(L('คิวอัปโหลดยังวิ่งอยู่ — รอให้เสร็จก่อนแล้วค่อยยอมรับคำเชิญ', 'Upload queue is running — wait for it before accepting the invites'), 'warn');
+  if (!visitInvites(list)) log(L('กำลังสลับช่องอยู่ — ลองอีกครั้งในอีกสักครู่', 'A channel switch is still going on — try again in a moment'), 'warn');
+}
 // claims:stop — UI.stopBtn (6193).
 export function stopAll(): void {
   stopGen++;
@@ -1768,6 +1823,7 @@ export function claimsState(): ClaimsState {
     busyScan: scanning || adsScanning || collabScanning,
     waiting: fuCount(),
     workerHere,
+    invited: invitedHere().map((w) => ({ inviter: w.inviter, name: w.name, videos: w.videoIds.length })),
   };
 }
 

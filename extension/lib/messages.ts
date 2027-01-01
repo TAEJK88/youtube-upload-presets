@@ -16,7 +16,7 @@ import type { ChannelView, QueueView } from './studio/queue-view';
 // panel takes a queue view or state only from a tab with its own number, and otherwise asks for
 // that tab to be reloaded. Raise it whenever QueueView, QueueState or ClaimsState gains, loses or
 // changes a field.
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 
 // What the side panel needs to follow a run live; the items themselves are in
 // chrome.storage.local (queue:<channelId>). `rev` goes up whenever the page changed something the
@@ -101,6 +101,7 @@ export type ProtocolMap = {
   'claims:ads'(videoIds: string[]): void;
   'claims:collab'(d: { videoIds: string[]; handles: string[] }): void;
   'claims:acceptInvites'(handle: string): void;
+  'claims:acceptWaiting'(): void; // on an invited channel: accept what ClaimsState.invited lists
   'claims:stop'(): void;
   // side panel → content: Reschedule; the tab reads afresh and starts the run
   'reschedule:list'(): RescheduleList;

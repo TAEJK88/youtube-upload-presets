@@ -34,6 +34,7 @@ export interface Settings {
   producer: string; // {producer}; empty = current channel name
   lockChannel: { id: string; name: string } | null; // only allow uploads to this channel
   autoAcceptInvite: boolean;
+  collabAutoAccept: boolean; // an invited channel accepts its waiting Collab invites when it is opened
   quickActions: boolean; // buttons under Studio's title/description
   notify: boolean; // desktop notification + sound when the queue ends
   schedule: Schedule;
@@ -69,6 +70,7 @@ export const defaultSettings = (legacy: { autoApply?: boolean; autoNext?: boolea
   producer: '',
   lockChannel: null,
   autoAcceptInvite: true,
+  collabAutoAccept: false,
   quickActions: true,
   notify: true,
   schedule: { on: false, start: '', every: 1, unit: 'day' },

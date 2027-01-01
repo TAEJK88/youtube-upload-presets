@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClaimsOp } from '../lib/claims/ops';
-import type { AcceptRun } from '../lib/accept-run';
+import { noAcceptRun, type AcceptRun } from '../lib/accept-run';
 import type { AcceptQueue } from '../lib/invite-keys';
 import { createClaimsPage } from '../lib/claims/page';
 import { load, useMemoryClaims } from '../lib/claims/store';
@@ -157,7 +157,7 @@ describe('Collab run', () => {
   // The round itself (switches, visits, the way back) is tests/accept-run.test.ts; here: what it is given.
   const round = (over: Partial<AcceptRun> = {}) => {
     const start = vi.fn<AcceptRun['start']>();
-    const r = { tick: async () => {}, current: () => null, mine: () => false, away: () => false, forgetStop() {}, stop: vi.fn(() => false), ...over, start };
+    const r = { ...noAcceptRun, stop: vi.fn(() => false), ...over, start };
     C.setAcceptRun(r);
     settings.autoAcceptInvite = true;
     return r;
@@ -482,5 +482,97 @@ describe('follow-ups', () => {
     useMemoryClaims({ [`followUp:${CH}`]: fu() }, async (op) => void ops.push(op));
     C.setResult(item('c3'), 'gone');
     expect(stored().v1!.pending.map((p) => p.claimId)).toEqual(['c2']);
+  });
+});
+
+describe('an invited channel accepts its own waiting invites', () => {
+  const X = 'UCxxxxxxxxxxxxxxxxxxxxxx';
+  const link = `https://studio.youtube.com/channel/${CH}/collaboration/${X}`;
+  const AT = '2027-01-01T10:00:00.000Z';
+  const goTo = (path: string) => (window as unknown as { happyDOM: { setURL(u: string): void } }).happyDOM.setURL('https://studio.youtube.com' + path);
+  const PAGE = `https://studio.youtube.com/channel/${CH}/videos`;
+  let now = Date.parse(AT);
+  const round = (over: Partial<AcceptRun> = {}) => {
+    const visit = vi.fn<AcceptRun['visit']>(() => true);
+    C.setAcceptRun({ ...noAcceptRun, visit, ...over });
+    return visit;
+  };
+  beforeEach(() => {
+    now += 60_000; // past what the last test kept
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    goTo(`/channel/${CH}/videos`);
+    settings.collabAutoAccept = true;
+    settings.autoAcceptInvite = true;
+    saveState('channels', [{ id: X, name: 'Mix', avatar: '', handle: '@mix' }]);
+    useMemoryClaims({
+      [`collabLinks:${X}`]: { '@me': link },
+      [`collabResults:${X}`]: { v: { state: 'done', msg: 'Invited @me', date: AT }, w: { state: 'done', msg: 'Invited @me', date: AT } },
+    });
+  });
+  afterEach(() => { C.setAcceptRun(null); settings.collabAutoAccept = false; goTo('/'); });
+  const item = { handle: '@mix', name: '@mix', channel: CH, inviter: X, link, videoIds: ['v', 'w'] };
+
+  it('starts by itself on a quiet page, and comes back to it', () => {
+    const visit = round();
+    C.claimsTick();
+    expect(visit).toHaveBeenCalledTimes(1);
+    expect(visit.mock.calls[0]!.slice(0, 2)).toEqual([[item], CH]);
+    expect(visit.mock.calls[0]![3]).toBe(PAGE);
+  });
+  it('tells the panel what waits', () => {
+    round();
+    expect(C.claimsState().invited).toEqual([{ inviter: X, name: '@mix', videos: 2 }]);
+    now += 60_000;
+    round({ accepted: () => ({ [CH]: { [X]: { videos: { v: 1, w: 1 } } } }) });
+    expect(C.claimsState().invited).toEqual([]);
+  });
+  it('not with the switch or Settings\' auto-accept off, nor while a video is edited', () => {
+    const visit = round();
+    settings.collabAutoAccept = false;
+    C.claimsTick();
+    settings.collabAutoAccept = true;
+    settings.autoAcceptInvite = false;
+    C.claimsTick();
+    settings.autoAcceptInvite = true;
+    goTo('/video/abc/edit');
+    C.claimsTick();
+    expect(visit).not.toHaveBeenCalled();
+  });
+  it('a batch is tried once; a video invited after that try is a new batch', () => {
+    const visit = round({ tried: () => Date.parse(AT) + 1 });
+    C.claimsTick();
+    expect(visit).not.toHaveBeenCalled();
+    const again = round({ tried: () => Date.parse(AT) - 1 });
+    C.claimsTick();
+    expect(again).toHaveBeenCalledTimes(1);
+  });
+  it('waits for the upload queue and for a running round', () => {
+    const visit = round();
+    Q.queue.push({ status: 'pending' } as never);
+    C.claimsTick();
+    Q.queue.splice(0);
+    const busy = round({ current: () => ({ items: [], home: {} }) as unknown as AcceptQueue });
+    C.claimsTick();
+    expect(visit).not.toHaveBeenCalled();
+    expect(busy).not.toHaveBeenCalled();
+  });
+  it('"Accept now" goes with the switch off, after a try, and from an invite page back to the channel', () => {
+    settings.collabAutoAccept = false;
+    const visit = round({ tried: () => now });
+    goTo(`/channel/${CH}/videos/upload?d=acd&v=v&inviterChannelId=${X}`);
+    C.acceptWaitingFromPanel();
+    expect(visit).toHaveBeenCalledWith([item], CH, expect.any(String), `https://studio.youtube.com/channel/${CH}`);
+  });
+  it('"Accept now" says why it does not go', () => {
+    const visit = round();
+    settings.autoAcceptInvite = false;
+    C.acceptWaitingFromPanel();
+    expect(ui.log).toHaveBeenLastCalledWith('Turn on "Auto-accept channel permission invites" in Settings first', 'warn');
+    settings.autoAcceptInvite = true;
+    Q.queue.push({ status: 'pending' } as never);
+    C.acceptWaitingFromPanel();
+    Q.queue.splice(0);
+    expect(ui.log).toHaveBeenLastCalledWith('Upload queue is running — wait for it before accepting the invites', 'warn');
+    expect(visit).not.toHaveBeenCalled();
   });
 });

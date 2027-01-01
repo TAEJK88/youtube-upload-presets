@@ -64,7 +64,7 @@ export const claimsStateWith = (over: Partial<ClaimsState> = {}): ClaimsState =>
   proto: PROTOCOL, channel: 'UC1', channelName: 'Mine', ready: true, english: true, uploadBusy: false,
   status: { icon: '✓', kind: 'idle', title: 'Ready', detail: 'Click "Scan claims" to check this channel' },
   counts: { hasScan: false, scanDate: '', claims: 0, claimVideos: 0, songs: 0, hasAdsScan: false, adsTodo: 0 },
-  busyRun: false, busyScan: false, waiting: 0, workerHere: true, ...over,
+  busyRun: false, busyScan: false, waiting: 0, workerHere: true, invited: [], ...over,
 });
 // `live` is the bound tab's state unless another tab runs copyright work (panel.tsx `holder ?? state`).
 export function fakeClaims(over: Partial<ClaimsApi> = {}): ClaimsApi {

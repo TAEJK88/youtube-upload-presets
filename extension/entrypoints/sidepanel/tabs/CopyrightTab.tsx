@@ -18,6 +18,7 @@ import { AutopilotSwitch } from './copyright/AutopilotSwitch';
 import { ClaimList } from './copyright/ClaimList';
 import { CollabView } from './copyright/CollabView';
 import { CopyrightSettings } from './copyright/CopyrightSettings';
+import { InvitedHere } from './copyright/InvitedHere';
 import { RenameView } from './copyright/RenameView';
 import { RescheduleView } from './copyright/RescheduleView';
 import { Songs } from './copyright/Songs';
@@ -250,7 +251,8 @@ export function CopyrightTab() {
           <TabsContent {...groupPane('rename')}>
             {once('rename', () => <RenameView channelName={shown.channelName} data={data} busy={busy} open={group === 'rename'} />)}
           </TabsContent>
-          <TabsContent {...groupPane('collab')}>
+          <TabsContent {...groupPane('collab')} className="flex flex-col gap-3">
+            {once('collab', () => <InvitedHere state={shown} busy={busy} />)}
             {once('collab', () => (data.collabScan ? <CollabView data={data} state={shown} busy={busy} idle={idle} />
               : scanButton('collab', L('อ่านรายการคลิป', 'Read video list'), L('อ่านรายการคลิปที่นี่ หรือติ๊กเลือกคลิปในหน้าเนื้อหาของ Studio แล้วกดปุ่ม 🤝 Collab (N)', "Read your channel's videos here, or tick videos in Studio's Content list and press 🤝 Collab (N)"))))}
           </TabsContent>
