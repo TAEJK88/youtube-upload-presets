@@ -27,10 +27,19 @@ export const INVITE_STOP_KEY = 'inviteAcceptStop';
 export interface AcceptStop { token: string; at: number; from: string; channels: string[] }
 export interface AcceptItem {
   handle: string; name: string; channel: string; link: string; videoIds: string[];
+  inviter?: string; // in a visit round: who invited (otherwise it is the round's `from`)
   state: 'pending' | 'switching' | 'accepting' | 'done' | 'failed';
 }
 export interface AcceptQueue {
   token: string; started: number; at: number; beat: number; active: boolean; returning: boolean;
   away: boolean; // not (or no longer) on its first channel: uploads wait until it is over
   from: string; home: { handle: string; name: string }; items: AcceptItem[];
+  // A visit round: an invited channel accepting its own invites, each item another inviter. It never
+  // switches channel, and ends on this page, the one it was started from.
+  back?: string;
 }
+
+// invitee channel id → inviter channel id → when a visit round last went to that invite link, so one
+// batch of invites is tried by itself once.
+export const INVITE_TRIED_KEY = 'inviteAutoTried';
+export type InviteTried = Record<string, Record<string, number>>;
