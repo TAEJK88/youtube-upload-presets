@@ -33,7 +33,7 @@ function browser() {
       const halt = vi.fn();
       const run = createAcceptRun(env, {
         here: () => (u.pathname.match(/channel\/(UC\w+)/) || [])[1] ?? 'unknown',
-        switchTo, mayLeave: async () => true, visitEnded: () => false, halt, ended, ...over,
+        switchTo, mayLeave: async () => true, visitEnded: () => false, page: () => 'free', halt, ended, ...over,
       });
       return { run, nav, halt, env, poll: () => timers.filter((t) => !t.dead).forEach((t) => t.fn()) };
     };
@@ -386,5 +386,153 @@ describe('the channel switcher that does not switch', () => {
     vi.setSystemTime(Date.now() + 90_000);
     byHand.poll();
     expect(byHand.nav).toEqual([]);
+  });
+});
+
+describe('visit round: an invited channel accepts its own invites', () => {
+  const X = 'UCxxxx0000000000000000';
+  const Y = 'UCyyyy0000000000000000';
+  const PAGE = `${studio(A)}/videos/upload?sort=x`;
+  const from = (inviter: string, videoIds = ['v1']) => ({ handle: inviter, name: inviter, channel: A, inviter, link: `${studio(A)}/collaboration/${inviter}`, videoIds });
+  const cardOf = (inviter: string) => `${studio(A)}/videos/upload?d=acd&v=v1&inviterChannelId=${inviter}`;
+
+  it('goes to each inviter\'s link in turn without a switch, then back to the page it started on', async () => {
+    const b = browser();
+    const load = b.tab();
+    const first = load(PAGE);
+    expect(first.run.visit([from(X), from(Y)], A, 'Mine', PAGE)).toBe(true);
+    await first.run.tick();
+    expect(first.nav).toEqual([from(X).link]);
+
+    let done = false;
+    const onX = load(cardOf(X), { visitEnded: () => done });
+    await onX.run.tick();
+    expect(b.states()).toEqual(['accepting', 'pending']);
+    b.store.inviteAccepted = { [A]: { [X]: { videos: { v1: 5 } } } };
+    done = true;
+    await onX.run.tick();
+    await onX.run.tick();
+    expect(onX.nav).toEqual([from(Y).link]);
+    await onX.run.tick(); // the page is still here, its visit over: that says nothing about the next
+    expect(b.states()).toEqual(['done', 'switching']);
+
+    const onY = load(cardOf(Y), { visitEnded: () => true });
+    await onY.run.tick();
+    await onY.run.tick(); // nothing seen accepted from Y
+    expect(b.states()).toEqual(['done', 'failed']);
+    await onY.run.tick();
+    expect(b.ended).toHaveBeenCalledTimes(1);
+    expect(onY.nav).toEqual([PAGE]);
+    expect(b.switchTo).not.toHaveBeenCalled();
+    expect(onY.run.current()).toBeNull();
+  });
+
+  it('an invite counts as tried once its link is opened, also over a page load', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(PAGE);
+    p.run.visit([from(X), from(Y)], A, 'Mine', PAGE);
+    expect(p.run.tried(A, X)).toBe(0);
+    await p.run.tick();
+    expect(load(PAGE).run.tried(A, X)).toBe(Date.now());
+    expect(load(PAGE).run.tried(A, Y)).toBe(0);
+  });
+
+  it('ends without moving a page the user went to work on', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(PAGE, { page: () => 'left' });
+    p.run.visit([from(X)], A, 'Mine', PAGE);
+    await p.run.tick(); // before the link
+    expect([p.nav, p.run.current()]).toEqual([[], null]);
+
+    load(PAGE).run.visit([from(X), from(Y)], A, 'Mine', PAGE);
+    await load(PAGE).run.tick();
+    let page: 'free' | 'left' = 'free';
+    const onX = load(cardOf(X), { page: () => page });
+    await onX.run.tick();
+    expect(b.states()).toEqual(['accepting', 'pending']);
+    page = 'left'; // …and during the visit
+    await onX.run.tick();
+    expect([onX.nav, onX.run.current()]).toEqual([[], null]);
+    expect(onX.halt).toHaveBeenCalled();
+    expect(onX.run.tried(A, Y)).toBe(0); // its turn comes another time
+  });
+
+  it('waits while something is typed; "Accept now" goes from any page', async () => {
+    const b = browser();
+    const load = b.tab();
+    let page: 'free' | 'typing' | 'left' = 'typing';
+    const p = load(PAGE, { page: () => page });
+    p.run.visit([from(X)], A, 'Mine', PAGE);
+    await p.run.tick();
+    expect([p.nav, b.states()]).toEqual([[], ['pending']]);
+    page = 'free';
+    await p.run.tick();
+    expect(p.nav).toEqual([from(X).link]);
+
+    const c = browser();
+    const edit = c.tab()(`https://studio.youtube.com/channel/${A}/editing`, { page: () => 'left' });
+    edit.run.visit([from(X)], A, 'Mine', `https://studio.youtube.com/channel/${A}/editing`, true);
+    await edit.run.tick();
+    expect(edit.nav).toEqual([from(X).link]);
+  });
+
+  it('ends at once when the channel is switched by hand during a visit', async () => {
+    const b = browser();
+    const load = b.tab();
+    const p = load(PAGE);
+    p.run.visit([from(X)], A, 'Mine', PAGE);
+    await p.run.tick();
+    await load(cardOf(X)).run.tick();
+    expect(b.states()).toEqual(['accepting']);
+    const other = load(studio(B));
+    await other.run.tick();
+    expect(other.run.current()).toBeNull();
+    expect(other.nav).toEqual([]);
+  });
+
+  it('what a Stop ended, of either kind, does not start again by itself', () => {
+    const b = browser();
+    const p = b.tab()(studio(HOME));
+    p.run.start([item('@a', A)], HOME, { handle: '@home', name: 'Home' });
+    p.run.stop();
+    expect(p.run.tried(A, HOME)).toBe(Date.now());
+    p.run.visit([from(X)], HOME, 'Mine', PAGE);
+    p.run.stop();
+    expect(p.run.tried(A, X)).toBe(Date.now());
+  });
+
+  it('ends where it is when the channel was switched by hand', async () => {
+    const b = browser();
+    const load = b.tab();
+    load(PAGE).run.visit([from(X)], A, 'Mine', PAGE);
+    const other = load(studio(B));
+    await other.run.tick();
+    expect(b.ended).toHaveBeenCalledTimes(1);
+    expect(b.switchTo).not.toHaveBeenCalled();
+    expect(other.nav).toEqual([]);
+  });
+
+  it('does not start during another round or a pending channel switch', () => {
+    const b = browser();
+    const load = b.tab();
+    b.store.inviteAfterSwitch = { at: Date.now(), channel: A, link: link(A) };
+    expect(load(PAGE).run.visit([from(X)], A, 'Mine', PAGE)).toBe(false);
+    expect(load(PAGE).run.tried(A, X)).toBe(0);
+    b.store.inviteAfterSwitch = null;
+    expect(load(PAGE).run.visit([from(X)], A, 'Mine', PAGE)).toBe(true);
+    expect(load(PAGE).run.visit([from(Y)], A, 'Mine', PAGE)).toBe(false);
+  });
+
+  it('Stop leaves the page where it is', async () => {
+    const b = browser();
+    const load = b.tab();
+    load(PAGE).run.visit([from(X)], A, 'Mine', PAGE);
+    const onX = load(cardOf(X));
+    expect(onX.run.stop()).toBe(true);
+    await onX.run.tick();
+    expect(onX.nav).toEqual([]);
+    expect(b.ended).not.toHaveBeenCalled();
   });
 });

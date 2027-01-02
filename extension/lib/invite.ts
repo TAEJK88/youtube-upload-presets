@@ -1,7 +1,7 @@
 import { ACCEPT_ROUND_KEY, afterFlush, SWITCHED_KEY, SWITCH_KEY, SWITCH_TTL, type SwitchEnv } from './channel-switch';
 import { acceptLabelMatches, INVITE_URL, normText } from './collab';
 import { L } from './i18n';
-import { COLLAB_LINK, INVITE_ACCEPTED_KEY, INVITE_NEXT_KEY, INVITE_QUEUE_KEY, INVITE_STOP_KEY, type AcceptQueue, type AcceptStop, type InviteAccepted, type InviteNext } from './invite-keys';
+import { COLLAB_LINK, INVITE_ACCEPTED_KEY, INVITE_NEXT_KEY, INVITE_QUEUE_KEY, INVITE_STOP_KEY, INVITE_TRIED_KEY, type AcceptQueue, type AcceptStop, type InviteAccepted, type InviteNext } from './invite-keys';
 import { clearSteady, steadyInterval } from './steady-tick';
 import { SEL } from './studio/sel';
 import { TXT } from './studio/txt';
@@ -296,7 +296,7 @@ export function createInviteWatcher(env: InviteEnv) {
       const n = (sameRound(prev, me, inviter) ? prev!.n : 0) + 1;
       // an accept round that invited more videos than that needs a visit for each
       const q = getValue<AcceptQueue | null>(INVITE_QUEUE_KEY, null);
-      const videos = q?.active && q.from === inviter ? q.items.find((i) => i.channel === me)?.videoIds.length ?? 0 : 0;
+      const videos = q?.active ? q.items.find((i) => i.channel === me && (i.inviter ?? q.from) === inviter)?.videoIds.length ?? 0 : 0;
       if (n > Math.max(ACCEPT_ROUNDS, videos + 5)) { setValue(ACCEPT_ROUND_KEY, null); say('reached the round limit — stopping'); return false; }
       setValue(ACCEPT_ROUND_KEY, { n, at: Date.now(), me, inviter });
       say(`accepted ${done}; reopening the invite link for the next request (round ${n})`);
@@ -457,7 +457,7 @@ export function createInviteWatcher(env: InviteEnv) {
 }
 
 // The storage keys these watchers read and write synchronously.
-export const INVITE_KEYS = ['settings', SWITCH_KEY, SWITCHED_KEY, ACCEPT_ROUND_KEY, INVITE_NEXT_KEY, INVITE_ACCEPTED_KEY, INVITE_QUEUE_KEY, INVITE_STOP_KEY];
+export const INVITE_KEYS = ['settings', SWITCH_KEY, SWITCHED_KEY, ACCEPT_ROUND_KEY, INVITE_NEXT_KEY, INVITE_ACCEPTED_KEY, INVITE_QUEUE_KEY, INVITE_STOP_KEY, INVITE_TRIED_KEY];
 
 // The real page as an InviteEnv: the globals the userscript used, and a chrome.storage
 // mirror in place of GM_getValue / GM_setValue.

@@ -18,6 +18,9 @@ export type InviteAccepted = Record<string, Record<string, InviteAcceptedPair>>;
 // /channel/<invitee>/collaboration/<inviter> (with optional trailing slash or ?si=… query), the link Studio's invite dialog gives.
 export const COLLAB_LINK = /^https:\/\/studio\.youtube\.com\/channel\/(UC[\w-]{10,})\/collaboration\/(UC[\w-]{10,})(?:\/?(?:\?.*)?)$/;
 
+// An address that is an invite's own page: the link, or the card it redirects to.
+export const onInvitePage = (l: { pathname: string; search: string }): boolean => /\/collaboration\/|[?&]d=acd\b|inviterChannelId=/.test(l.pathname + l.search);
+
 // The accept round after a Collab run (lib/accept-run.ts). `at`: the last step forward; `beat`: the
 // last sign of life of the tab driving it; `from`: the channel that invited, and where it returns.
 export const INVITE_QUEUE_KEY = 'inviteAcceptQueue';
@@ -27,10 +30,20 @@ export const INVITE_STOP_KEY = 'inviteAcceptStop';
 export interface AcceptStop { token: string; at: number; from: string; channels: string[] }
 export interface AcceptItem {
   handle: string; name: string; channel: string; link: string; videoIds: string[];
+  inviter?: string; // in a visit round: who invited (otherwise it is the round's `from`)
   state: 'pending' | 'switching' | 'accepting' | 'done' | 'failed';
 }
 export interface AcceptQueue {
   token: string; started: number; at: number; beat: number; active: boolean; returning: boolean;
   away: boolean; // not (or no longer) on its first channel: uploads wait until it is over
   from: string; home: { handle: string; name: string }; items: AcceptItem[];
+  // A visit round: an invited channel accepting its own invites, each item another inviter. It never
+  // switches channel, and ends on this page, the one it was started from.
+  back?: string;
+  asked?: boolean; // …with "Accept now": it may leave the page that was pressed on, whatever is open there
 }
+
+// invitee channel id → inviter channel id → when a visit round last went to that invite link, so one
+// batch of invites is tried by itself once.
+export const INVITE_TRIED_KEY = 'inviteAutoTried';
+export type InviteTried = Record<string, Record<string, number>>;
